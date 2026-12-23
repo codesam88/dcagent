@@ -47,10 +47,15 @@ test: check test-online
 format:
 	uv run ruff format
 
-# Build release binary for the current architecture
+# Build release binary for the current architecture, using the dependency
+# versions pinned in uv.lock. Shiv's own pip resolution would otherwise pull
+# incompatible latest releases (e.g. deltachat2 2.x).
 dist:
 	mkdir -p dist
-	uv run shiv -c dcagent -o $(DIST_PYZ) .
+	rm -rf dist/deps
+	uv export --no-hashes --no-dev --no-emit-project -o dist/requirements.txt
+	uv pip install --python "$$(uv run --quiet python -c 'import sys; print(sys.executable)')" --target dist/deps -r dist/requirements.txt
+	uv run --quiet shiv --site-packages dist/deps -c dcagent -o $(DIST_PYZ) . --no-deps
 	@echo
 	@echo "Test generated binary:"
 	$(DIST_PYZ) -v
