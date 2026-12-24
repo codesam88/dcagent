@@ -30,3 +30,37 @@ jobs:
 
       - name: Run checks
         run: make check
+
+  deb:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Build deb
+        run: make deb
+
+      - name: Inspect deb
+        run: |
+          dpkg-deb -I dist/*.deb
+          dpkg-deb -c dist/*.deb
+
+      - name: Lint deb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lintian
+          lintian dist/*.deb
+
+      - name: Install deb in clean containers
+        run: |
+          for image in debian:trixie ubuntu:24.04; do
+            echo "== $image =="
+            docker run --rm -v "$PWD/dist:/dist" "$image" bash -c \
+              "apt-get update && apt-get install -y /dist/*.deb && dcagent --version"
+          done

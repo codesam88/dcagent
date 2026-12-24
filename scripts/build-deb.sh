@@ -21,6 +21,13 @@ PYZ=$1
 DEB_ARCH=$2
 VERSION=$3
 
+# Debian package versions carry a revision (e.g. 0.2.0-1).
+DEB_VERSION="$VERSION"
+case "$DEB_VERSION" in
+    *-*) ;;
+    *) DEB_VERSION="${DEB_VERSION}-1" ;;
+esac
+
 SCRIPTDIR=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$SCRIPTDIR/.." && pwd)
 
@@ -37,7 +44,7 @@ mkdir -p "$STAGE/DEBIAN" \
     "$STAGE/etc/dcagent" \
     "$STAGE/usr/share/doc/dcagent"
 
-sed -e "s/@VERSION@/$VERSION/" -e "s/@ARCH@/$DEB_ARCH/" \
+sed -e "s/@VERSION@/$DEB_VERSION/" -e "s/@ARCH@/$DEB_ARCH/" \
     "$ROOT/debian/control.in" > "$STAGE/DEBIAN/control"
 cp "$ROOT/debian/conffiles" "$STAGE/DEBIAN/conffiles"
 for script in postinst prerm postrm; do
@@ -57,8 +64,9 @@ sed 's|/usr/local/bin|/usr/bin|g' \
 
 cp "$ROOT/debian/copyright" "$STAGE/usr/share/doc/dcagent/copyright"
 gzip -n -9 -c "$ROOT/debian/changelog" > "$STAGE/usr/share/doc/dcagent/changelog.Debian.gz"
+gzip -n -9 -c "$ROOT/CHANGELOG.md" > "$STAGE/usr/share/doc/dcagent/changelog.gz"
 
 mkdir -p "$ROOT/dist"
-OUT="$ROOT/dist/dcagent_${VERSION}_${DEB_ARCH}.deb"
+OUT="$ROOT/dist/dcagent_${DEB_VERSION}_${DEB_ARCH}.deb"
 dpkg-deb --build --root-owner-group "$STAGE" "$OUT"
 echo "Built $OUT"
