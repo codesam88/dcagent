@@ -172,6 +172,34 @@ def get_addrs(rpc: Rpc, accid: int) -> list:
     return [p["addr"] for p in rpc.list_transports(accid)]
 
 
+# Cache for managed chat lists. The lists are written only through the
+# _add_*_chat() helpers below and the /leave handler, both of which invalidate
+# the cache. The TTL bounds staleness if the config is edited externally.
+_CHAT_LIST_CACHE_TTL = 5.0
+_CHAT_LIST_CACHE: dict[tuple[int, str], tuple[float, list[int]]] = {}
+
+
+def _get_cached_chats(rpc: Rpc, accid: int, key: str) -> list[int]:
+    """Return a copy of the cached chat list for key, reading it when stale."""
+    now = time.monotonic()
+    cached = _CHAT_LIST_CACHE.get((accid, key))
+    if cached is not None and now - cached[0] < _CHAT_LIST_CACHE_TTL:
+        return list(cached[1])
+    raw = rpc.get_config(accid, key) or ""
+    chats = [int(x) for x in raw.split(",") if x.strip()]
+    _CHAT_LIST_CACHE[(accid, key)] = (now, chats)
+    return list(chats)
+
+
+def _invalidate_chat_cache(accid: int, key: str | None = None) -> None:
+    """Drop cached chat list(s) for an account."""
+    if key is None:
+        for cache_key in [k for k in _CHAT_LIST_CACHE if k[0] == accid]:
+            del _CHAT_LIST_CACHE[cache_key]
+    else:
+        _CHAT_LIST_CACHE.pop((accid, key), None)
+
+
 def _get_or_create_admin_chat(rpc: Rpc, accid: int) -> int:
     """Return the first admin chat, creating a new group if none exist."""
     chats = _get_admin_chats(rpc, accid)
@@ -184,8 +212,7 @@ def _get_or_create_admin_chat(rpc: Rpc, accid: int) -> int:
 
 
 def _get_admin_chats(rpc: Rpc, accid: int) -> list[int]:
-    raw = rpc.get_config(accid, "ui.admin_chats") or ""
-    return [int(x) for x in raw.split(",") if x.strip()]
+    return _get_cached_chats(rpc, accid, "ui.admin_chats")
 
 
 def _add_admin_chat(rpc: Rpc, accid: int, chat_id: int) -> None:
@@ -193,11 +220,11 @@ def _add_admin_chat(rpc: Rpc, accid: int, chat_id: int) -> None:
     if chat_id not in chats:
         chats.append(chat_id)
     rpc.set_config(accid, "ui.admin_chats", ",".join(str(c) for c in chats))
+    _invalidate_chat_cache(accid, "ui.admin_chats")
 
 
 def _get_alert_chats(rpc: Rpc, accid: int) -> list[int]:
-    raw = rpc.get_config(accid, "ui.alert_chats") or ""
-    return [int(x) for x in raw.split(",") if x.strip()]
+    return _get_cached_chats(rpc, accid, "ui.alert_chats")
 
 
 def _add_alert_chat(rpc: Rpc, accid: int, chat_id: int) -> None:
@@ -205,6 +232,7 @@ def _add_alert_chat(rpc: Rpc, accid: int, chat_id: int) -> None:
     if chat_id not in chats:
         chats.append(chat_id)
     rpc.set_config(accid, "ui.alert_chats", ",".join(str(c) for c in chats))
+    _invalidate_chat_cache(accid, "ui.alert_chats")
 
 
 def _get_or_create_alert_chat(rpc: Rpc, accid: int) -> int:
@@ -219,8 +247,7 @@ def _get_or_create_alert_chat(rpc: Rpc, accid: int) -> int:
 
 
 def _get_heartbeat_chats(rpc: Rpc, accid: int) -> list[int]:
-    raw = rpc.get_config(accid, "ui.heartbeat_chats") or ""
-    return [int(x) for x in raw.split(",") if x.strip()]
+    return _get_cached_chats(rpc, accid, "ui.heartbeat_chats")
 
 
 def _add_heartbeat_chat(rpc: Rpc, accid: int, chat_id: int) -> None:
@@ -228,6 +255,7 @@ def _add_heartbeat_chat(rpc: Rpc, accid: int, chat_id: int) -> None:
     if chat_id not in chats:
         chats.append(chat_id)
     rpc.set_config(accid, "ui.heartbeat_chats", ",".join(str(c) for c in chats))
+    _invalidate_chat_cache(accid, "ui.heartbeat_chats")
 
 
 def _get_or_create_heartbeat_chat(rpc: Rpc, accid: int) -> int:

@@ -27,6 +27,9 @@ log = logging.getLogger(__name__)
 # Module-level flag for test mode (set by run_bot)
 _testmode = False
 
+# Last selfstatus value written per account, to skip redundant config writes.
+_last_selfstatus: dict[int, str] = {}
+
 
 # ---------------------------------------------------------------------------
 # Socket listener
@@ -106,7 +109,9 @@ def _socket_do_status(args: str, accid: int, rpc: Rpc, status_map: dict) -> str:
     status_map[key] = value
     selfstatus = " ".join(v for _, v in sorted(status_map.items()))
     log.debug("Socket status update: %s=%r -> selfstatus=%r", key, value, selfstatus)
-    rpc.set_config(accid, "selfstatus", selfstatus)
+    if _last_selfstatus.get(accid) != selfstatus:
+        rpc.set_config(accid, "selfstatus", selfstatus)
+        _last_selfstatus[accid] = selfstatus
     return "ok: status updated"
 
 
@@ -390,6 +395,8 @@ def _on_leave(bot: Bot, accid: int, event) -> None:
         if chat_id in alert_chats:
             alert_chats.remove(chat_id)
             bot.rpc.set_config(accid, "ui.alert_chats", ",".join(str(c) for c in alert_chats))
+
+        _bot._invalidate_chat_cache(accid)
 
         # Leave the chat
         bot.rpc.remove_contact_from_chat(accid, chat_id, 1)  # 1 is self contact id
