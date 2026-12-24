@@ -1,5 +1,7 @@
 """Unit tests for agent.py, bot.py and heartbeat.py."""
 
+import os
+import pwd
 import socket
 import struct
 from types import SimpleNamespace
@@ -648,10 +650,50 @@ def test_peer_credentials_unpacks_pid_uid_gid():
 
 
 @pytest.mark.skipif(not hasattr(socket, "SO_PEERCRED"), reason="SO_PEERCRED unavailable")
-def test_peer_allowed_own_uid_and_root():
+def test_peer_allowed_own_uid_and_root(monkeypatch):
+    monkeypatch.setattr("dcagent.agent._peer_in_group", lambda uid, gid: False)
     assert _peer_allowed(_FakeCredConn(struct.pack("3i", 1, 1000, 1000)), expected_uid=1000)
     assert _peer_allowed(_FakeCredConn(struct.pack("3i", 1, 0, 0)), expected_uid=1000)
     assert not _peer_allowed(_FakeCredConn(struct.pack("3i", 1, 999, 999)), expected_uid=1000)
+
+
+@pytest.mark.skipif(not hasattr(socket, "SO_PEERCRED"), reason="SO_PEERCRED unavailable")
+def test_peer_allowed_group_member(monkeypatch):
+    monkeypatch.setattr("dcagent.agent._peer_in_group", lambda uid, gid: True)
+    assert _peer_allowed(_FakeCredConn(struct.pack("3i", 1, 999, 1000)), expected_uid=1000)
+
+
+@pytest.mark.skipif(not hasattr(socket, "SO_PEERCRED"), reason="SO_PEERCRED unavailable")
+def test_peer_allowed_rejects_non_member(monkeypatch):
+    monkeypatch.setattr("dcagent.agent._peer_in_group", lambda uid, gid: False)
+    assert not _peer_allowed(_FakeCredConn(struct.pack("3i", 1, 999, 1000)), expected_uid=1000)
+
+
+def test_peer_in_group_primary_and_supplementary(monkeypatch):
+    import dcagent.agent as agent
+
+    monkeypatch.setattr(os, "getgid", lambda: 1000)
+    # Primary group matches.
+    assert agent._peer_in_group(999, 1000) is True
+    # Supplementary group matches.
+    monkeypatch.setattr(pwd, "getpwuid", lambda uid: SimpleNamespace(pw_name="someone"))
+    monkeypatch.setattr(os, "getgrouplist", lambda name, gid: [2000, 1000])
+    assert agent._peer_in_group(999, 2000) is True
+    # Not a member.
+    monkeypatch.setattr(os, "getgrouplist", lambda name, gid: [2000])
+    assert agent._peer_in_group(999, 2000) is False
+
+
+def test_peer_in_group_fails_closed_on_unknown_user(monkeypatch):
+    import dcagent.agent as agent
+
+    monkeypatch.setattr(os, "getgid", lambda: 1000)
+
+    def _unknown(uid):
+        raise KeyError(uid)
+
+    monkeypatch.setattr(pwd, "getpwuid", _unknown)
+    assert agent._peer_in_group(999, 2000) is False
 
 
 @pytest.mark.skipif(not hasattr(socket, "SO_PEERCRED"), reason="SO_PEERCRED unavailable")

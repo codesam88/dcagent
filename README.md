@@ -160,11 +160,12 @@ uv run dcagent serve --listen-socket /tmp/dcagent.sock --testmode
 Each command returns a single `ok: ...` or `error: ...` line. The agent creates
 parent directories for the socket path and removes a stale socket before binding.
 
-For safety, the socket is created with mode `0600` (owner-only access). On Linux,
-accepted connections are also checked via `SO_PEERCRED` and rejected unless the
-peer UID matches the bot's user or root. Concurrent connections are capped at
-16, lines are limited to 4096 bytes, and each connection may send at most 64
-commands.
+The socket is created with mode `0660`, owned by `dcagent:dcagent`, so the
+owner and members of the `dcagent` group can connect. On Linux, accepted
+connections are also checked via `SO_PEERCRED` and rejected unless the peer is
+root, the bot's user, or a member of the bot's group (primary or supplementary).
+Concurrent connections are capped at 16, lines are limited to 4096 bytes, and
+each connection may send at most 64 commands.
 
 **Handling of Status Inputs**
 
@@ -335,8 +336,9 @@ The bot enforces additional protections in userspace:
 
 - all chat commands are admin-only;
 - downloads are capped by `DCAGENT_DOWNLOAD_LIMIT` (default 10 KiB);
-- the Unix socket is owner-only (`0600`), verifies peer UID via `SO_PEERCRED`,
-  and bounds connections, line length, and commands per connection;
+- the Unix socket is `0660` (`dcagent:dcagent`), verifies the peer via
+  `SO_PEERCRED` (owner, root, or group member), and bounds connections, line
+  length, and commands per connection;
 - heartbeat sender addresses are derived from the authenticated Delta Chat
   contact rather than the message payload, and tracked nodes are bounded.
 

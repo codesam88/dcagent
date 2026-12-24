@@ -6,6 +6,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=dcagent
+Group=dcagent
 Environment=HOME=/var/lib/dcagent
 EnvironmentFile=-/etc/dcagent/dcagent.conf
 WorkingDirectory=/var/lib/dcagent

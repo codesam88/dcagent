@@ -64,16 +64,40 @@ def _peer_credentials(conn: socket.socket) -> tuple[int, int, int] | None:
         return None
 
 
+def _peer_in_group(uid: int, gid: int) -> bool:
+    """Return True if the peer's user is in the bot's primary group.
+
+    The peer's primary gid comes from SO_PEERCRED; supplementary groups are
+    resolved from the user database so membership via either the primary or a
+    supplementary group works. Fails closed if the user cannot be resolved.
+    """
+    own_gid = os.getgid()
+    if gid == own_gid:
+        return True
+    try:
+        import pwd
+
+        user = pwd.getpwuid(uid).pw_name
+        groups = os.getgrouplist(user, gid)
+    except (ImportError, KeyError, OSError, AttributeError):
+        return False
+    return own_gid in groups
+
+
 def _peer_allowed(conn: socket.socket, expected_uid: int | None = None) -> bool:
-    """Return True if the peer is owned by the bot user or root (uid 0)."""
+    """Return True if the peer is root, the bot user, or in the bot's group."""
     if not hasattr(socket, "SO_PEERCRED"):
-        # No SO_PEERCRED on this platform; access is restricted by socket mode 0600.
+        # No SO_PEERCRED on this platform; access is restricted by socket mode.
         return True
     creds = _peer_credentials(conn)
     if creds is None:
         return False
-    uid = expected_uid if expected_uid is not None else os.getuid()
-    return creds[1] in (0, uid)
+    _pid, uid, gid = creds
+    if uid == 0:
+        return True
+    if uid == (expected_uid if expected_uid is not None else os.getuid()):
+        return True
+    return _peer_in_group(uid, gid)
 
 
 def _handle_alert_state(category: str, message: str, alert_map: dict[str, str]) -> str | None:
@@ -239,7 +263,9 @@ def _socket_listener_unix(path: str, accid: int, rpc: Rpc, status_map: dict, ale
     _ensure_unix_socket(path)
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     sock.bind(path)
-    os.chmod(path, 0o600)
+    # Owner and group (the bot's primary group, i.e. dcagent in the packaged
+    # service) may read/write; others have no access.
+    os.chmod(path, 0o660)
     sock.listen(5)
     log.info("Socket listener started on %s (unix)", path)
     semaphore = threading.Semaphore(_MAX_CONCURRENT_CONNECTIONS)
