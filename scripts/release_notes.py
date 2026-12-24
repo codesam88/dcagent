@@ -45,10 +45,7 @@ def main() -> int:
     version = sys.argv[1] if len(sys.argv) > 1 else ""
     notes = extract_section(CHANGELOG.read_text(), version)
     if not notes:
-        notes = (
-            "See the "
-            "[changelog](https://github.com/codesam88/dcagent/blob/main/CHANGELOG.md).\n"
-        )
+        notes = "See the [changelog](https://github.com/codesam88/dcagent/blob/main/CHANGELOG.md).\n"
     sys.stdout.write(notes)
     return 0
 
