@@ -5,6 +5,9 @@ All notable changes to dcagent are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+> **Note:** dcagent is still in pre-release development. The `v0.2.0` tag was a
+> test release, not a stable release.
+
 ## [Unreleased]
 
 ### Added
@@ -15,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Release workflow fetches tags so package versions resolve on non-tag builds.
 
-## [0.2.0] - 2026-12-24
+## [0.2.0] - 2026-12-24 (test release)
 
 ### Added
 - Hardening: download size limit, systemd sandboxing, admin-only commands, heartbeat authentication, and socket limits.
