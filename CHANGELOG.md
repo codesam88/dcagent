@@ -5,8 +5,7 @@ All notable changes to dcagent are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-> **Note:** dcagent is still in pre-release development. The `v0.2.0` tag was a
-> test release, not a stable release.
+> **Note:** dcagent is still in pre-release development.
 
 ## [Unreleased]
 
@@ -17,24 +16,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Release workflow fetches tags so package versions resolve on non-tag builds.
-
-## [0.2.0] - 2026-12-24 (test release)
-
-### Added
-- Hardening: download size limit, systemd sandboxing, admin-only commands, heartbeat authentication, and socket limits.
-- Caching of managed chat lists and deduplication of `selfstatus` writes to reduce RPC/SQLite churn.
-- GitHub Actions CI and multi-arch release workflows.
-- Manual and test-branch release triggers.
-
-### Changed
-- Switched the external command transport from a named pipe to a Unix domain socket.
-- Bumped `deltachat-rpc-server` to 2.73.0 (IMAP/SMTP busy-loop and full-table-scan fixes).
-- `config addr` reports the primary transport address on newer cores.
-
-### Fixed
-- Heartbeat master election and display name handling.
-- SIGTERM handling and account lock cleanup.
-- Logging noise and documentation consistency.
 
 ## [0.1.6] - 2026-04-27
 
