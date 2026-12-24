@@ -57,8 +57,12 @@ Each command returns a single `ok: ...` or `error: ...` response line; send `qui
 ### 1. Install dependencies
 
 ```bash
-uv sync
+make setup-dev
 ```
+
+This installs `uv` if it is missing, then installs the project and all
+development dependencies (`ruff`, `pytest`, `pre-commit`, `shiv`, ...).
+If you already have `uv`, `uv sync` is equivalent.
 
 ### 2. Create a chatmail account for the agent
 
@@ -302,6 +306,7 @@ The most common commands are wrapped into makefile helpers:
 
 | Command      | Purpose |
 |--------------|---------|
+| `make setup-dev` | Install uv (if needed) and all project/dev dependencies |
 | `make run`   | Start the agent |
 | `make check` | Run linter, pytest, and pre-commit hooks |
 | `make test`  | Run all tests (check + integration tests) |

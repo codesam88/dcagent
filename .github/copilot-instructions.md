@@ -3,6 +3,7 @@
 ## Commands
 
 ```bash
+make setup-dev         # Install uv (if needed) and all project/dev dependencies
 make test              # Full test suite: ruff lint + pytest + pre-commit + online tests
 make check             # Offline only: ruff lint + pytest + pre-commit hooks
 make format            # Auto-format with ruff
