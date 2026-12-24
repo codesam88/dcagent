@@ -16,6 +16,7 @@ from dcagent.bot import (
     _get_alert_chats,
     _get_or_create_admin_chat,
     _get_or_create_alert_chat,
+    do_serve,
 )
 
 # ---------------------------------------------------------------------------
@@ -23,13 +24,13 @@ from dcagent.bot import (
 # ---------------------------------------------------------------------------
 
 
-def test_parser_defaults():
+def test_parser_defaults(monkeypatch):
+    monkeypatch.delenv("DCAGENT_LISTEN_SOCKET", raising=False)
     parser = _build_parser()
     args = parser.parse_args(["serve"])
     assert args.subcommand == "serve"
     assert args.log_level == "info"
     assert args.listen_socket is None
-    assert args.listen_addr is None
 
 
 def test_parser_init():
@@ -76,22 +77,32 @@ def test_parser_admin_with_invite():
     assert args.invite == "https://i.delta.chat/#ABC"
 
 
-def test_parser_serve_socket_unix():
+def test_parser_serve_socket(monkeypatch):
+    monkeypatch.delenv("DCAGENT_LISTEN_SOCKET", raising=False)
     args = _build_parser().parse_args(["serve", "--listen-socket", "/tmp/test.sock"])
     assert args.listen_socket == "/tmp/test.sock"
-    assert args.listen_addr is None
 
 
-def test_parser_serve_socket_inet():
-    args = _build_parser().parse_args(["serve", "--listen-addr", "0.0.0.0:5000"])
-    assert args.listen_addr == "0.0.0.0:5000"
-    assert args.listen_socket is None
+def test_parser_serve_socket_env_default(monkeypatch):
+    monkeypatch.setenv("DCAGENT_LISTEN_SOCKET", "/tmp/env.sock")
+    args = _build_parser().parse_args(["serve"])
+    assert args.listen_socket == "/tmp/env.sock"
 
 
-def test_parser_serve_socket_both():
-    args = _build_parser().parse_args(["serve", "--listen-socket", "/tmp/test.sock", "--listen-addr", "0.0.0.0:5000"])
-    assert args.listen_socket == "/tmp/test.sock"
-    assert args.listen_addr == "0.0.0.0:5000"
+def test_parser_serve_socket_cli_overrides_env(monkeypatch):
+    monkeypatch.setenv("DCAGENT_LISTEN_SOCKET", "/tmp/env.sock")
+    args = _build_parser().parse_args(["serve", "--listen-socket", "/tmp/cli.sock"])
+    assert args.listen_socket == "/tmp/cli.sock"
+
+
+def test_parser_serve_pipe_path_removed():
+    with pytest.raises(SystemExit):
+        _build_parser().parse_args(["serve", "--pipe-path", "/tmp/test.pipe"])
+
+
+def test_parser_serve_listen_addr_removed():
+    with pytest.raises(SystemExit):
+        _build_parser().parse_args(["serve", "--listen-addr", "0.0.0.0:5000"])
 
 
 def test_parser_log_file():
@@ -308,15 +319,36 @@ def test_socket_dispatch_alert_success():
     rpc.get_config.return_value = "42"
     alert_map = {}
     result = _socket_dispatch("alert disk 95% full", accid=1, rpc=rpc, status_map={}, alert_map=alert_map)
-    assert "ok" in result
-    assert "alert sent" in result
+    assert result == "ok: alert sent"
+    assert alert_map == {"disk": "95% full"}
+    rpc.send_msg.assert_called_once()
+
+
+def test_socket_dispatch_alert_suppressed():
+    """Repeated alert with no state change should be suppressed."""
+    rpc = MagicMock()
+    rpc.get_config.return_value = "42"
+    alert_map = {"disk": "95% full"}
+    result = _socket_dispatch("alert disk 95% full", accid=1, rpc=rpc, status_map={}, alert_map=alert_map)
+    assert result == "ok: alert suppressed (no state change)"
+    rpc.send_msg.assert_not_called()
 
 
 def test_socket_dispatch_alert_no_category():
     """Socket alert without category should return error."""
     result = _socket_dispatch("alert", accid=1, rpc=MagicMock(), status_map={}, alert_map={})
-    assert "error" in result
-    assert "requires category" in result
+    assert result == "error: alert command requires category"
+
+
+def test_socket_dispatch_alert_no_chats():
+    """Socket alert without configured alert chats should return error."""
+    rpc = MagicMock()
+    rpc.get_config.return_value = None
+    alert_map = {}
+    result = _socket_dispatch("alert disk 95% full", accid=1, rpc=rpc, status_map={}, alert_map=alert_map)
+    assert result == "error: no alert chats configured"
+    assert alert_map == {}
+    rpc.send_msg.assert_not_called()
 
 
 def test_socket_dispatch_status_success():
@@ -324,70 +356,21 @@ def test_socket_dispatch_status_success():
     rpc = MagicMock()
     status_map = {}
     result = _socket_dispatch("status cpu 45%", accid=1, rpc=rpc, status_map=status_map, alert_map={})
-    assert "ok" in result
-    assert "updated" in result
+    assert result == "ok: status updated"
     assert status_map["cpu"] == "45%"
+    rpc.set_config.assert_called_once_with(1, "selfstatus", "45%")
 
 
 def test_socket_dispatch_status_missing_args():
     """Socket status without key and value should return error."""
     result = _socket_dispatch("status", accid=1, rpc=MagicMock(), status_map={}, alert_map={})
-    assert "error" in result
-    assert "requires a key and value" in result
+    assert result == "error: status command requires a key and value"
 
 
 def test_socket_dispatch_unknown_command():
     """Socket dispatch with unknown command should return error."""
     result = _socket_dispatch("unknown test", accid=1, rpc=MagicMock(), status_map={}, alert_map={})
-    assert "error" in result
-    assert "unknown command" in result
-
-
-def test_socket_dispatch_config_get():
-    """Socket dispatch config get should return the configuration value."""
-    rpc = MagicMock()
-    rpc.get_config.return_value = "example@domain.com"
-    result = _socket_dispatch("config addr", accid=1, rpc=rpc, status_map={}, alert_map={})
-    assert "ok:" in result
-    assert "addr='example@domain.com'" in result
-    rpc.get_config.assert_called_once_with(1, "addr")
-
-
-def test_socket_dispatch_config_set():
-    """Socket dispatch config set should update and return the value."""
-    rpc = MagicMock()
-    rpc.get_config.return_value = "updated_value"
-    result = _socket_dispatch("config mykey newvalue", accid=1, rpc=rpc, status_map={}, alert_map={})
-    assert "ok:" in result
-    assert "mykey='updated_value'" in result
-    rpc.set_config.assert_called_once_with(1, "mykey", "newvalue")
-    rpc.get_config.assert_called_once_with(1, "mykey")
-
-
-def test_socket_dispatch_config_dump_all():
-    """Socket dispatch config without key should dump all config keys."""
-
-    rpc = MagicMock()
-    rpc.get_config.side_effect = lambda accid, key: {
-        "addr": "test@example.com",
-        "displayname": "TestBot",
-        "sys.config_keys": "addr displayname selfstatus",
-        "selfstatus": "online",
-    }.get(key, "")
-
-    result = _socket_dispatch("config", accid=1, rpc=rpc, status_map={}, alert_map={})
-    assert "ok:" in result
-    assert "addr='test@example.com'" in result
-    assert "displayname='TestBot'" in result
-    assert "selfstatus='online'" in result
-
-
-def test_socket_dispatch_version():
-    """Socket dispatch version should return the version string."""
-    rpc = MagicMock()
-    result = _socket_dispatch("version", accid=1, rpc=rpc, status_map={}, alert_map={})
-    assert "ok:" in result
-    assert "dcagent" in result
+    assert result == "error: unknown command 'unknown'"
 
 
 # Chat command handlers
@@ -454,8 +437,7 @@ def test_socket_dispatch_dcmsg_requires_testmode():
     try:
         agent._testmode = False
         result = _socket_dispatch("dcmsg hello", accid=1, rpc=rpc, status_map={}, alert_map={})
-        assert "error" in result
-        assert "unknown command" in result
+        assert result == "error: unknown command 'dcmsg'"
     finally:
         agent._testmode = original_testmode
 
@@ -476,8 +458,7 @@ def test_socket_dispatch_dcmsg_with_testmode():
     try:
         agent._testmode = True
         result = _socket_dispatch("dcmsg test message", accid=1, rpc=rpc, status_map={}, alert_map={})
-        assert "ok:" in result
-        assert "sent to 2 admin chat(s)" in result
+        assert result == "ok: sent to 2 admin chat(s)"
         # Verify send_msg was called for each admin chat
         assert rpc.send_msg.call_count == 2
     finally:
@@ -494,8 +475,7 @@ def test_socket_dispatch_dcmsg_requires_message():
     try:
         agent._testmode = True
         result = _socket_dispatch("dcmsg", accid=1, rpc=rpc, status_map={}, alert_map={})
-        assert "error" in result
-        assert "requires a message" in result
+        assert result == "error: dcmsg requires a message"
     finally:
         agent._testmode = original_testmode
 
@@ -515,8 +495,7 @@ def test_socket_dispatch_dcmsg_no_admin_chats():
     try:
         agent._testmode = True
         result = _socket_dispatch("dcmsg test", accid=1, rpc=rpc, status_map={}, alert_map={})
-        assert "error" in result
-        assert "no admin chats" in result
+        assert result == "error: no admin chats configured"
     finally:
         bot._get_admin_chats = original_get_admin_chats
         agent._testmode = original_testmode
@@ -534,3 +513,21 @@ def test_parser_testmode_default():
     parser = _build_parser()
     args = parser.parse_args(["serve"])
     assert args.testmode is False
+
+
+def test_do_serve_forwards_listen_socket(monkeypatch):
+    """do_serve should forward --listen-socket and other options to run_bot."""
+    from argparse import Namespace
+
+    import dcagent.bot as bot_module
+
+    rpc = MagicMock()
+    rpc.get_all_account_ids.return_value = [1]
+    rpc.is_configured.return_value = True
+    run_bot = MagicMock()
+    monkeypatch.setattr(bot_module, "run_bot", run_bot)
+    args = Namespace(listen_socket="/tmp/dcagent.sock", heartbeat=30, testmode=True)
+
+    do_serve(rpc, args)
+
+    run_bot.assert_called_once_with(rpc, 1, "/tmp/dcagent.sock", 30, True)

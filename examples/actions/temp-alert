@@ -3,8 +3,8 @@
 temp-alert — report sensor temperatures exceeding a threshold to dcagent.
 Requires lm-sensors ('sensors' command).
 
-Pipe the output to a socket listener via netcat:
-  temp-alert | nc -U /run/dcagent/dcagent.sock
+Send the output to the dcagent socket via netcat:
+  temp-alert | nc -U $DCAGENT_LISTEN_SOCKET
 
 Configuration (environment variables or $DCAGENT_CONFIG_PATH/conf.d/temp-alert.conf, as KEY=VALUE):
 

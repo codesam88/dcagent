@@ -5,8 +5,8 @@
 #   alert security-updates N security update(s) available: pkg1, pkg2, ...
 #   status ${SECURITY_UPDATES_ALERT_STATUS_KEY:-10_updates} N security update(s) pending   (or: up to date)
 #
-# Pipe the output to a socket listener via netcat:
-#   security-updates-alert | nc -U /run/dcagent/dcagent.sock
+# Send the output to the dcagent socket via netcat:
+#   security-updates-alert | nc -U $DCAGENT_LISTEN_SOCKET
 #
 # NOTE: Uses the existing apt cache — run `apt-get update` beforehand
 # (e.g. via a systemd timer or cron) to keep results current.

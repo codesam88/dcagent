@@ -24,13 +24,16 @@ $AGENT admin "$OWNER_ADMIN_INVITE" 2>/dev/null
 
 echo "==> Starting AGENT serve with testmode ..."
 > "$AGENT_LOG"
-$AGENT --log-level debug serve --testmode --listen-socket "$AGENT_PIPE" >> "$AGENT_LOG" 2>&1 &
+$AGENT --log-level debug serve --testmode --listen-socket "$AGENT_SOCKET" >> "$AGENT_LOG" 2>&1 &
 AGENT_PID=$!
 wait_for_log "$AGENT_LOG" "Listening at" "$TIMEOUT"
-wait_for_file "$AGENT_PIPE" 10
+wait_for_log "$AGENT_LOG" "Socket listener started on" "$TIMEOUT"
 
 echo "==> Testing /help command ..."
-printf 'dcmsg /help\nquit\n' | nc -U "$AGENT_PIPE" > /dev/null || true
+RESPONSE=$(send_command "dcmsg /help")
+if ! grep -qE '^ok: sent to [0-9]+ admin chat\(s\)$' <<< "$RESPONSE"; then
+    fatal_abort "unexpected socket response for /help: $RESPONSE"
+fi
 sleep 1
 if grep -q "/help" "$OWNER_LOG" && grep -q "Commands:" "$OWNER_LOG"; then
     echo "OK: /help response received with command list"
@@ -39,7 +42,10 @@ else
 fi
 
 echo "==> Testing /ping command ..."
-printf 'dcmsg /ping\nquit\n' | nc -U "$AGENT_PIPE" > /dev/null || true
+RESPONSE=$(send_command "dcmsg /ping")
+if ! grep -qE '^ok: sent to [0-9]+ admin chat\(s\)$' <<< "$RESPONSE"; then
+    fatal_abort "unexpected socket response for /ping: $RESPONSE"
+fi
 sleep 1
 if grep -q "Pong" "$OWNER_LOG"; then
     echo "OK: /ping response received"
@@ -48,7 +54,10 @@ else
 fi
 
 echo "==> Testing /version command ..."
-printf 'dcmsg /version\nquit\n' | nc -U "$AGENT_PIPE" > /dev/null || true
+RESPONSE=$(send_command "dcmsg /version")
+if ! grep -qE '^ok: sent to [0-9]+ admin chat\(s\)$' <<< "$RESPONSE"; then
+    fatal_abort "unexpected socket response for /version: $RESPONSE"
+fi
 sleep 1
 if grep -q "dcagent" "$OWNER_LOG"; then
     echo "OK: /version response received"
@@ -57,13 +66,19 @@ else
 fi
 
 echo "==> Testing /chats command ..."
-printf 'dcmsg /chats\nquit\n' | nc -U "$AGENT_PIPE" > /dev/null || true
+RESPONSE=$(send_command "dcmsg /chats")
+if ! grep -qE '^ok: sent to [0-9]+ admin chat\(s\)$' <<< "$RESPONSE"; then
+    fatal_abort "unexpected socket response for /chats: $RESPONSE"
+fi
 sleep 1
 echo "INFO: /chats command processed"
 
 echo "==> Testing /alert command (generate invite) ..."
 # Send /alert without arguments to generate invite
-printf 'dcmsg /alert\nquit\n' | nc -U "$AGENT_PIPE" > /dev/null || true
+RESPONSE=$(send_command "dcmsg /alert")
+if ! grep -qE '^ok: sent to [0-9]+ admin chat\(s\)$' <<< "$RESPONSE"; then
+    fatal_abort "unexpected socket response for /alert: $RESPONSE"
+fi
 sleep 1
 if grep -q "Alert chat invite" "$AGENT_LOG" 2>/dev/null; then
     echo "✓ /alert generated invite successfully"
@@ -73,7 +88,10 @@ fi
 
 echo "==> Testing /leave command (invalid chat ID) ..."
 # Send /leave with an invalid chat ID to test error handling
-printf 'dcmsg /leave 99999\nquit\n' | nc -U "$AGENT_PIPE" > /dev/null || true
+RESPONSE=$(send_command "dcmsg /leave 99999")
+if ! grep -qE '^ok: sent to [0-9]+ admin chat\(s\)$' <<< "$RESPONSE"; then
+    fatal_abort "unexpected socket response for /leave 99999: $RESPONSE"
+fi
 sleep 1
 if grep -q "Left chat\|Invalid chat ID\|Error" "$AGENT_LOG" 2>/dev/null; then
     echo "✓ /leave command handled correctly"
@@ -83,7 +101,10 @@ fi
 
 echo "==> Testing /leave command (missing arguments) ..."
 # Send /leave without arguments to test usage error
-printf 'dcmsg /leave\nquit\n' | nc -U "$AGENT_PIPE" > /dev/null || true
+RESPONSE=$(send_command "dcmsg /leave")
+if ! grep -qE '^ok: sent to [0-9]+ admin chat\(s\)$' <<< "$RESPONSE"; then
+    fatal_abort "unexpected socket response for /leave: $RESPONSE"
+fi
 sleep 1
 if grep -q "Usage.*leave\|/leave <chatid>" "$AGENT_LOG" 2>/dev/null; then
     echo "✓ /leave usage error shown"
@@ -92,11 +113,11 @@ else
 fi
 
 echo "==> Verifying testmode enables dcmsg ..."
-RESULT=$(printf 'dcmsg testmode check\nquit\n' | nc -U "$AGENT_PIPE" 2>&1 || true)
-if echo "$RESULT" | grep -q "ok:.*sent"; then
+RESULT=$(send_command "dcmsg testmode check")
+if grep -qE '^ok: sent to [0-9]+ admin chat\(s\)$' <<< "$RESULT"; then
     echo "OK: dcmsg works in testmode"
 else
-    echo "WARNING: dcmsg response unclear"
+    fatal_abort "unexpected socket response in testmode: $RESULT"
 fi
 
 echo "==> Testing testmode disable rejects dcmsg ..."
@@ -106,16 +127,16 @@ wait "$AGENT_PID" 2>/dev/null || true
 sleep 1
 
 > "$AGENT_LOG"
-$AGENT --log-level debug serve --listen-socket "$AGENT_PIPE" >> "$AGENT_LOG" 2>&1 &
+$AGENT --log-level debug serve --listen-socket "$AGENT_SOCKET" >> "$AGENT_LOG" 2>&1 &
 AGENT_PID=$!
 wait_for_log "$AGENT_LOG" "Listening at" "$TIMEOUT"
-wait_for_file "$AGENT_PIPE" 10
+wait_for_log "$AGENT_LOG" "Socket listener started on" "$TIMEOUT"
 
-RESULT=$(printf 'dcmsg should fail\nquit\n' | nc -U "$AGENT_PIPE" 2>&1 || true)
-if echo "$RESULT" | grep -q "error.*unknown command"; then
+RESULT=$(send_command "dcmsg should fail")
+if grep -q "^error: unknown command 'dcmsg'$" <<< "$RESULT"; then
     echo "OK: dcmsg correctly rejected when testmode disabled"
 else
-    echo "INFO: dcmsg properly unavailable in normal mode"
+    fatal_abort "unexpected socket response without testmode: $RESULT"
 fi
 
 echo "PASS [$0]"

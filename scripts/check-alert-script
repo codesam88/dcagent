@@ -49,8 +49,8 @@ def check_conventions(filepath: str, ftype: str) -> bool:
     if ftype == "bash":
         if "DCAGENT_CONFIG_PATH" not in content:
             errors.append("  - Missing DCAGENT_CONFIG_PATH setup")
-        if "DCAGENT_PIPE_PATH" not in content and "${0##*/}" not in content:
-            errors.append("  - Missing DCAGENT_PIPE_PATH or script name extraction")
+        if "DCAGENT_LISTEN_SOCKET" not in content and "${0##*/}" not in content:
+            errors.append("  - Missing DCAGENT_LISTEN_SOCKET or script name extraction")
 
     # Check for alert/status output
     if not re.search(r"\b(alert|status)\s+", content):

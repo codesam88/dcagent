@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
 # disk-space-alert — report each partition exceeding a usage threshold to dcagent.
-# Pipe the output to a socket listener via netcat:
-#   disk-space-alert | nc -U /run/dcagent/dcagent.sock
+# Send the output to the dcagent socket via netcat:
+#   disk-space-alert | nc -U $DCAGENT_LISTEN_SOCKET
 #
 # Configuration (environment variables or $DCAGENT_CONFIG_PATH/conf.d/disk-space-alert.conf):
 #
