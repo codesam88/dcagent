@@ -234,6 +234,32 @@ This stops and disables the service, removes the binary and systemd unit, and
 deletes the `dcagent` user. The configuration directory `/etc/dcagent/` is
 preserved (it may contain your alert and status scripts).
 
+### Debian/Ubuntu package
+
+The release workflow publishes `.deb` packages for amd64 and arm64, targeting
+Debian 13 (trixie) and Ubuntu 24.04 (noble). Download the package for your
+architecture from the [releases page](../../releases) and install it with:
+
+```bash
+sudo apt install ./dcagent_<version>_<arch>.deb
+```
+
+The package creates a `dcagent` system user, installs the systemd unit and a
+default `/etc/dcagent/dcagent.conf`, and enables the service. Configure an
+account, then start it:
+
+```bash
+sudo dcagent init <ADDR>
+sudo systemctl start dcagent
+```
+
+To build a package locally from a release binary:
+
+```bash
+make dist
+make deb
+```
+
 ### Configuration
 
 The service reads environment variables from `$DCAGENT_CONFIG_PATH/dcagent.conf`; action scripts may also load per-script overrides from `$DCAGENT_CONFIG_PATH/conf.d/<script>.conf`.

@@ -1,0 +1,24 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+    configure)
+        if ! id dcagent >/dev/null 2>&1; then
+            useradd --system --home-dir /var/lib/dcagent --shell /usr/sbin/nologin dcagent
+        fi
+        install -d -o dcagent -g dcagent -m 0750 /var/lib/dcagent
+        install -d -o dcagent -g dcagent -m 0750 /etc/dcagent
+
+        if [ -d /run/systemd/system ]; then
+            systemctl daemon-reload
+            if systemctl is-enabled dcagent.service >/dev/null 2>&1; then
+                systemctl restart dcagent.service || true
+            else
+                systemctl enable dcagent.service
+                echo "dcagent: configure an account with 'dcagent init <ADDR>', then run 'systemctl start dcagent'."
+            fi
+        fi
+        ;;
+esac
+
+exit 0

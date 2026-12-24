@@ -1,0 +1,13 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+    purge)
+        if id dcagent >/dev/null 2>&1; then
+            userdel dcagent || true
+        fi
+        rm -rf /var/lib/dcagent
+        ;;
+esac
+
+exit 0
