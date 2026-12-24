@@ -17,7 +17,6 @@ The RPC methods below are called via `rpc.<method_name>(...)` using the
 - [Backup & import/export](#backup-import-export)
 - [Webxdc](#webxdc)
 - [Locations](#locations)
-- [Provider info](#provider-info)
 - [IO & network](#io-network)
 - [Events](#events)
 - [Miscellaneous](#miscellaneous)
@@ -213,22 +212,6 @@ Create a new encrypted group chat (with key-contacts).
 | `name` | `str` | ✓ |
 | `protect` | `bool` | ✓ |
 
-### `create_group_chat_unencrypted`
-
-```
-rpc.create_group_chat_unencrypted(account_id: uint32, name: str) → uint32
-```
-
-Create a new unencrypted group chat.
-
- Same as [`Self::create_group_chat`], but the chat is unencrypted and can only have
- address-contacts.
-
-| Param | Type | Required |
-|-------|------|----------|
-| `accountId` | `uint32` | ✓ |
-| `name` | `str` | ✓ |
-
 ### `delete_chat`
 
 ```
@@ -246,7 +229,7 @@ Delete a chat.
  - The chat or the contact is **not blocked**, so new messages from the user/the group may appear as a contact request
    and the user may create the chat again.
  - **Groups are not left** - this would
-   be unexpected as (1) deleting a normal chat also does not prevent new mails
+   be unexpected as (1) deleting a single chat also does not prevent new mails
    from arriving, (2) leaving a group requires sending a message to
    all group members - especially for groups not used for a longer time, this is
    really unexpected when deletion results in contacting all members again,
@@ -349,37 +332,10 @@ rpc.get_chat_securejoin_qr_code(account_id: uint32, chat_id: integer | null) →
 
 Get QR code text that will offer a [SecureJoin](https://securejoin.delta.chat/) invitation.
 
+ To reset invitations, pass the link to `set_config_from_qr()`.
+
  If `chat_id` is a group chat ID, SecureJoin QR code for the group is returned.
  If `chat_id` is unset, setup contact QR code is returned.
-
-| Param | Type | Required |
-|-------|------|----------|
-| `accountId` | `uint32` | ✓ |
-| `chatId` | `integer | null` | ✓ |
-
-### `get_chat_securejoin_qr_code_svg`
-
-```
-rpc.get_chat_securejoin_qr_code_svg(account_id: uint32, chat_id: integer | null) → tuple[str, str]
-```
-
-Get QR code (text and SVG) that will offer a Setup-Contact or Verified-Group invitation.
- The QR code is compatible to the OPENPGP4FPR format
- so that a basic fingerprint comparison also works e.g. with OpenKeychain.
-
- The scanning device will pass the scanned content to `checkQr()` then;
- if `checkQr()` returns `askVerifyContact` or `askVerifyGroup`
- an out-of-band-verification can be joined using `secure_join()`
-
- @deprecated as of 2026-03; use create_qr_svg(get_chat_securejoin_qr_code()) instead.
-
- chat_id: If set to a group-chat-id,
-     the Verified-Group-Invite protocol is offered in the QR code;
-     works for protected groups as well as for normal groups.
-     If not set, the Setup-Contact protocol is offered in the QR code.
-     See https://securejoin.delta.chat/ for details about both protocols.
-
- return format: `[code, svg]`
 
 | Param | Type | Required |
 |-------|------|----------|
@@ -439,21 +395,6 @@ rpc.get_full_chat_by_id(account_id: uint32, chat_id: uint32) → FullChat
 | `accountId` | `uint32` | ✓ |
 | `chatId` | `uint32` | ✓ |
 
-### `get_similar_chat_ids`
-
-```
-rpc.get_similar_chat_ids(account_id: uint32, chat_id: uint32) → list[uint32]
-```
-
-Returns chats similar to the given one.
-
- Experimental API, subject to change without notice.
-
-| Param | Type | Required |
-|-------|------|----------|
-| `accountId` | `uint32` | ✓ |
-| `chatId` | `uint32` | ✓ |
-
 ### `is_chat_muted`
 
 ```
@@ -463,6 +404,35 @@ rpc.is_chat_muted(account_id: uint32, chat_id: uint32) → bool
 Check whether the chat is currently muted (can be changed by set_chat_mute_duration()).
 
  This is available as a standalone function outside of fullchat, because it might be only needed for notification
+
+| Param | Type | Required |
+|-------|------|----------|
+| `accountId` | `uint32` | ✓ |
+| `chatId` | `uint32` | ✓ |
+
+### `is_sending_locations_to_chat`
+
+```
+rpc.is_sending_locations_to_chat(account_id: uint32, chat_id: uint32) → bool
+```
+
+Returns whether `chat_id` is sending locations.
+
+| Param | Type | Required |
+|-------|------|----------|
+| `accountId` | `uint32` | ✓ |
+| `chatId` | `uint32` | ✓ |
+
+### `markfresh_chat`
+
+```
+rpc.markfresh_chat(account_id: uint32, chat_id: uint32) → None
+```
+
+Marks the last incoming message in the chat as _fresh_.
+
+ UI can use this to offer a "mark unread" option,
+ so that already noticed chats get a badge counter again.
 
 | Param | Type | Required |
 |-------|------|----------|
@@ -507,6 +477,22 @@ Mark all messages in a chat as _noticed_.
 |-------|------|----------|
 | `accountId` | `uint32` | ✓ |
 | `chatId` | `uint32` | ✓ |
+
+### `send_locations_to_chat`
+
+```
+rpc.send_locations_to_chat(account_id: uint32, chat_id: uint32, seconds: int64) → None
+```
+
+Enables location streaming in chat identified by `chat_id` for `seconds` seconds.
+
+ Pass 0 as the number of seconds to disable location streaming in the chat.
+
+| Param | Type | Required |
+|-------|------|----------|
+| `accountId` | `uint32` | ✓ |
+| `chatId` | `uint32` | ✓ |
+| `seconds` | `int64` | ✓ |
 
 ### `set_chat_description`
 
@@ -639,8 +625,6 @@ Add a member to a group.
  If the group is already _promoted_ (any message was sent to the group),
  all group members are informed by a special status message that is sent automatically by this function.
 
- If the group has group protection enabled, only verified contacts can be added to the group.
-
  Sends out #DC_EVENT_CHAT_MODIFIED and #DC_EVENT_MSGS_CHANGED if a status message was sent.
 
 | Param | Type | Required |
@@ -704,14 +688,11 @@ Returns contact id of the created or existing DM chat with that contact
 rpc.create_contact(account_id: uint32, email: str, name: string | null) → uint32
 ```
 
-Add a single contact as a result of an explicit user action.
+Deprecated 2026-12. UIs should not offer to create a contact by email address
+ and should not support mailto: links.
+ This API is about to be removed.
 
- This will always create or look up an address-contact,
- i.e. a contact identified by an email address,
- with all messages sent to and from this contact being unencrypted.
- If the user just clicked on an email address,
- you should first check [`Self::lookup_contact_id_by_addr`]/`lookupContactIdByAddr.`,
- and only if there is no contact yet, call this function here.
+ Add a single contact as a result of an explicit user action.
 
  Returns contact id of the created or existing contact.
 
@@ -724,13 +705,14 @@ Add a single contact as a result of an explicit user action.
 ### `create_qr_svg`
 
 ```
-rpc.create_qr_svg(text: str) → str
+rpc.create_qr_svg(account_id: uint32, text: str) → str
 ```
 
 Renders the given text as a QR code SVG image.
 
 | Param | Type | Required |
 |-------|------|----------|
+| `accountId` | `uint32` | ✓ |
 | `text` | `str` | ✓ |
 
 ### `delete_contact`
@@ -762,7 +744,7 @@ rpc.get_chat_contacts(account_id: uint32, chat_id: uint32) → list[uint32]
 
 Get the contact IDs belonging to a chat.
 
- - for normal chats, the function always returns exactly one contact,
+ - for single chats, the function always returns exactly one contact,
    DC_CONTACT_ID_SELF is returned only for SELF-chats.
 
  - for group chats all members are returned, DC_CONTACT_ID_SELF is returned
@@ -770,11 +752,6 @@ Get the contact IDs belonging to a chat.
    group
 
  - for broadcast channels, all recipients are returned, DC_CONTACT_ID_SELF is not included
-
- - for mailing lists, the behavior is not documented currently, we will decide on that later.
-   for now, the UI should not show the list for mailing lists.
-   (we do not know all members and there is not always a global mailing list address,
-   so we could return only SELF or the known members; this is not decided yet)
 
 | Param | Type | Required |
 |-------|------|----------|
@@ -787,7 +764,7 @@ Get the contact IDs belonging to a chat.
 rpc.get_chat_id_by_contact_id(account_id: uint32, contact_id: uint32) → integer | null
 ```
 
-Returns the [`ChatId`] for the 1:1 chat with `contact_id` if it exists.
+Returns the [`ChatId`] for the single chat with `contact_id` if it exists.
 
  If it does not exist, `None` is returned.
 
@@ -817,7 +794,7 @@ rpc.get_contact_encryption_info(account_id: uint32, contact_id: uint32) → str
 
 Get encryption info for a contact.
  Get a multi-line encryption info, containing your fingerprint and the
- fingerprint of the contact, used e.g. to compare the fingerprints for a simple out-of-band verification.
+ fingerprint of the contact, used e.g. to compare the fingerprints out-of-band.
 
 | Param | Type | Required |
 |-------|------|----------|
@@ -832,11 +809,8 @@ rpc.get_contact_ids(account_id: uint32, list_flags: uint32, query: string | null
 
 Returns ids of known and unblocked contacts.
 
- By default, key-contacts are listed.
-
  * `list_flags` - A combination of flags:
    - `DC_GCL_ADD_SELF` - Add SELF unless filtered by other parameters.
-   - `DC_GCL_ADDRESS` - List address-contacts instead of key-contacts.
  * `query` - A string to filter the list.
 
 | Param | Type | Required |
@@ -892,7 +866,11 @@ Returns contact IDs of the past chat members.
 rpc.lookup_contact_id_by_addr(account_id: uint32, addr: str) → integer | null
 ```
 
-Looks up a known and unblocked contact with a given e-mail address.
+Deprecated 2026-12. UIs should not offer to create a contact by email address
+ and should not support mailto: links.
+ This API is about to be removed.
+
+ Looks up a known and unblocked contact with a given e-mail address.
  To get a list of all known and unblocked contacts, use contacts_get_contacts().
 
  **POTENTIAL SECURITY ISSUE**: If there are multiple contacts with this address
@@ -973,20 +951,6 @@ Set configuration values from a QR code (technically from the URI stored in it).
 |-------|------|----------|
 | `accountId` | `uint32` | ✓ |
 | `qrContent` | `str` | ✓ |
-
-### `set_draft_vcard`
-
-```
-rpc.set_draft_vcard(account_id: uint32, msg_id: uint32, contacts: list[uint32]) → None
-```
-
-Sets vCard containing the given contacts to the message draft.
-
-| Param | Type | Required |
-|-------|------|----------|
-| `accountId` | `uint32` | ✓ |
-| `msgId` | `uint32` | ✓ |
-| `contacts` | `list[uint32]` | ✓ |
 
 ### `unblock_contact`
 
@@ -1178,9 +1142,23 @@ rpc.get_message_html(account_id: uint32, message_id: uint32) → string | null
 rpc.get_message_ids(account_id: uint32, chat_id: uint32, info_only: bool, add_daymarker: bool) → list[uint32]
 ```
 
-Returns all messages of a particular chat.
+Get all message IDs belonging to a chat.
 
- * `add_daymarker` - If `true`, add day markers as `DC_MSG_ID_DAYMARKER` to the result,
+ The list is already sorted and starts with the oldest message.
+ Clients should not try to re-sort the list as this would be an expensive action
+ and would result in inconsistencies between clients.
+ Note that the messages are not necessarily sorted by their ID or by their displayed timestamp;
+ UIs need to handle both the case of descending message IDs
+ and of decreasing timestamps.
+
+ Optionally, 'daymarkers' added to the ID array may help to
+ implement virtual lists.
+
+ Parameters:
+
+ * chat_id The chat ID of which the messages IDs should be queried.
+ * _info_only: Deprecated, pass `false` here.
+ * `add_daymarker` - If `true`, add day markers as `MsgId::DAYMARKER` to the result,
    e.g. [1234, 1237, 9, 1239]. The day marker timestamp is the midnight one for the
    corresponding (following) day in the local timezone.
 
@@ -1227,6 +1205,13 @@ Returns additional information for single message.
 rpc.get_message_list_items(account_id: uint32, chat_id: uint32, info_only: bool, add_daymarker: bool) → list[MessageListItem]
 ```
 
+Get all messages belonging to a chat.
+
+ Similar to `get_message_ids` / `getMessageIds`,
+ see that function for details.
+ The difference is that this function here returns a list of `MessageListItem`,
+ which is an enum of a message or a daymarker.
+
 | Param | Type | Required |
 |-------|------|----------|
 | `accountId` | `uint32` | ✓ |
@@ -1254,6 +1239,7 @@ rpc.get_message_reactions(account_id: uint32, message_id: uint32) → Reactions 
 ```
 
 Returns reactions to the message.
+ `None` when there are no reactions.
 
 | Param | Type | Required |
 |-------|------|----------|
@@ -1288,6 +1274,36 @@ Returns contacts that sent read receipts and the time of reading.
 | `accountId` | `uint32` | ✓ |
 | `messageId` | `uint32` | ✓ |
 
+### `get_message_summary_text`
+
+```
+rpc.get_message_summary_text(account_id: uint32, message_id: uint32, add_forwarded: bool, add_type_emoji: bool, approx_chars: uint32) → str
+```
+
+Returns a message summary.
+ Used for notifications, pinned messages and for copying texts to clipboard.
+
+ - `add_forwarded`: `true`=add a hint if a message was forwarded.
+    `false`=do not add the hint;
+    this is allowed only if the message is shown without a username, e.g. for pinned messages.
+ - `add_type_emoji`: `true`=add the type of the message as an emoji prefix.
+    `false`=do not add type emoji;
+    this is allowed only if the message type is visible otherwise,
+    close to where the emoji would be displayed otherwise
+    (eg. images in pinned messages preceding summary)
+ - `approx_chars`: `>0`=convert linebreaks to spaces and truncate the line at about the given number of characters;
+    for single-line UI elements such as pinned messages or notifications;
+    additionally, UIs will most times clip the text to the available space.
+    `0`=leave linebreaks as is and return the full text, useful e.g. for copying to clipboard.
+
+| Param | Type | Required |
+|-------|------|----------|
+| `accountId` | `uint32` | ✓ |
+| `messageId` | `uint32` | ✓ |
+| `addForwarded` | `bool` | ✓ |
+| `addTypeEmoji` | `bool` | ✓ |
+| `approxChars` | `uint32` | ✓ |
+
 ### `get_messages`
 
 ```
@@ -1310,7 +1326,7 @@ get multiple messages in one call,
 rpc.get_next_msgs(account_id: uint32) → list[uint32]
 ```
 
-Gets messages to be processed by the bot and returns their IDs.
+(deprecated) Gets messages to be processed by the bot and returns their IDs.
 
  Only messages with database ID higher than `last_msg_id` config value
  are returned. After processing the messages, the bot should
@@ -1318,11 +1334,31 @@ Gets messages to be processed by the bot and returns their IDs.
  or manually updating the value to avoid getting already
  processed messages.
 
+ Deprecated 2026-04: This returns the message's id as soon as the first part arrives,
+ even if it is not fully downloaded yet.
+ The bot needs to wait for the message to be fully downloaded.
+ Since this is usually not the desired behavior,
+ bots should instead use the #DC_EVENT_INCOMING_MSG / [`types::events::EventType::IncomingMsg`]
+ event for getting notified about new messages.
+
  [`markseen_msgs`]: Self::markseen_msgs
 
 | Param | Type | Required |
 |-------|------|----------|
 | `accountId` | `uint32` | ✓ |
+
+### `get_pinned_messages`
+
+```
+rpc.get_pinned_messages(account_id: uint32, chat_id: uint32) → list[uint32]
+```
+
+Returns all pinned messages of a chat.
+
+| Param | Type | Required |
+|-------|------|----------|
+| `accountId` | `uint32` | ✓ |
+| `chatId` | `uint32` | ✓ |
 
 ### `markseen_msgs`
 
@@ -1336,7 +1372,7 @@ Mark messages as presented to the user.
  The concrete action depends on the type of the chat and on the users settings
  (dc_msgs_presented() may be a better name therefore, but well. :)
 
- - For normal chats, the IMAP state is updated, MDN is sent
+ - For single chats, the IMAP state is updated, MDN is sent
    (if set_config()-options `mdns_enabled` is set)
    and the internal state is changed to @ref DC_STATE_IN_SEEN to reflect these actions.
 
@@ -1387,7 +1423,8 @@ rpc.misc_get_stickers(account_id: uint32) → dict[str, list[str]]
 ```
 
 for desktop, get stickers from stickers folder,
- grouped by the collection/folder they are in.
+ grouped by the collection/folder they are in,
+ most recently added first.
 
 | Param | Type | Required |
 |-------|------|----------|
@@ -1559,12 +1596,12 @@ rpc.send_msg(account_id: uint32, chat_id: uint32, data: MessageData) → uint32
 rpc.send_reaction(account_id: uint32, message_id: uint32, reaction: list[str]) → uint32
 ```
 
-Send a reaction to message.
+Sends a reaction to message.
 
- Reaction is a string of emojis separated by spaces. Reaction to a
- single message can be sent multiple times. The last reaction
- received overrides all previously received reactions. It is
- possible to remove all reactions by sending an empty string.
+ A reaction is a string that represents an emoji.
+ You can call this function again to change the emoji;
+ the last sent reaction overrides all previously sent reactions.
+ It is possible to remove the reaction by sending an empty string.
 
 | Param | Type | Required |
 |-------|------|----------|
@@ -1578,11 +1615,27 @@ Send a reaction to message.
 rpc.send_sticker(account_id: uint32, chat_id: uint32, sticker_path: str) → uint32
 ```
 
+@deprecated as of 2026-04; use `send_msg` with `Viewtype::Sticker` instead.
+
 | Param | Type | Required |
 |-------|------|----------|
 | `accountId` | `uint32` | ✓ |
 | `chatId` | `uint32` | ✓ |
 | `stickerPath` | `str` | ✓ |
+
+### `set_pinned_message_state`
+
+```
+rpc.set_pinned_message_state(account_id: uint32, message_id: uint32, pinned_state: bool) → None
+```
+
+Sets the "pinned" state for a message.
+
+| Param | Type | Required |
+|-------|------|----------|
+| `accountId` | `uint32` | ✓ |
+| `messageId` | `uint32` | ✓ |
+| `pinnedState` | `bool` | ✓ |
 
 ### `wait_next_msgs`
 
@@ -1590,7 +1643,7 @@ rpc.send_sticker(account_id: uint32, chat_id: uint32, sticker_path: str) → uin
 rpc.wait_next_msgs(account_id: uint32) → list[uint32]
 ```
 
-Waits for messages to be processed by the bot and returns their IDs.
+(deprecated) Waits for messages to be processed by the bot and returns their IDs.
 
  This function is similar to [`get_next_msgs`],
  but waits for internal new message notification before returning.
@@ -1600,6 +1653,13 @@ Waits for messages to be processed by the bot and returns their IDs.
  old messages after initialization and during the bot runtime.
  To shutdown the bot, stopping I/O can be used to interrupt
  pending or next `wait_next_msgs` call.
+
+ Deprecated 2026-04: This returns the message's id as soon as the first part arrives,
+ even if it is not fully downloaded yet.
+ The bot needs to wait for the message to be fully downloaded.
+ Since this is usually not the desired behavior,
+ bots should instead use the #DC_EVENT_INCOMING_MSG / [`types::events::EventType::IncomingMsg`]
+ event for getting notified about new messages.
 
  [`get_next_msgs`]: Self::get_next_msgs
 
@@ -1737,12 +1797,26 @@ Configures a new email account using the provided parameters
    from a server encoded in a QR code.
  - [Self::list_transports()] to get a list of all configured transports.
  - [Self::delete_transport()] to remove a transport.
- - [Self::set_transport_unpublished()] to set whether contacts see this transport.
 
 | Param | Type | Required |
 |-------|------|----------|
 | `accountId` | `uint32` | ✓ |
 | `param` | `EnteredLoginParam` | ✓ |
+
+### `add_pseudo_transport`
+
+```
+rpc.add_pseudo_transport(account_id: uint32, addr: str) → None
+```
+
+Adds fake transport that cannot be used to connect.
+
+ Used for offline tests only.
+
+| Param | Type | Required |
+|-------|------|----------|
+| `accountId` | `uint32` | ✓ |
+| `addr` | `str` | ✓ |
 
 ### `add_transport`
 
@@ -1778,13 +1852,36 @@ Adds a new email account as a transport
 rpc.delete_transport(account_id: uint32, addr: str) → None
 ```
 
-Removes the transport with the specified email address
- (i.e. [EnteredLoginParam::addr]).
+Removes a transport.
+ UIs should call this function when the user removes a relay.
+
+ The last transport cannot be removed.
+ If the removed transport was the one used for sending,
+ another one is chosen automatically.
 
 | Param | Type | Required |
 |-------|------|----------|
 | `accountId` | `uint32` | ✓ |
 | `addr` | `str` | ✓ |
+
+### `init_transports`
+
+```
+rpc.init_transports(account_id: uint32, qr: string | null) → None
+```
+
+Adds an initial transport on the chatmail relay that answers fastest
+ and lets the profile add further ones in the background.
+
+ A `DCACCOUNT:` or `DCLOGIN:` `qr` code adds a single transport
+ while securejoin codes add the inviter's relays to the candidates.
+
+ Does nothing if the profile already has a transport.
+
+| Param | Type | Required |
+|-------|------|----------|
+| `accountId` | `uint32` | ✓ |
+| `qr` | `string | null` | ✓ |
 
 ### `list_transports`
 
@@ -1794,50 +1891,11 @@ rpc.list_transports(account_id: uint32) → list[EnteredLoginParam]
 
 Returns the list of all email accounts that are used as a transport in the current profile.
  Use [Self::add_or_update_transport()] to add or change a transport
- and [Self::delete_transport()] to delete a transport.
- Use [Self::list_transports_ex()] to additionally query
- whether the transports are marked as 'unpublished'.
+ and [Self::delete_transport()] to remove a transport.
 
 | Param | Type | Required |
 |-------|------|----------|
 | `accountId` | `uint32` | ✓ |
-
-### `list_transports_ex`
-
-```
-rpc.list_transports_ex(account_id: uint32) → list[TransportListEntry]
-```
-
-Returns the list of all email accounts that are used as a transport in the current profile.
- Use [Self::add_or_update_transport()] to add or change a transport
- and [Self::delete_transport()] to delete a transport.
-
-| Param | Type | Required |
-|-------|------|----------|
-| `accountId` | `uint32` | ✓ |
-
-### `set_transport_unpublished`
-
-```
-rpc.set_transport_unpublished(account_id: uint32, addr: str, unpublished: bool) → None
-```
-
-Change whether the transport is unpublished.
-
- Unpublished transports are not advertised to contacts,
- and self-sent messages are not sent there,
- so that we don't cause extra messages to the corresponding inbox,
- but can still receive messages from contacts who don't know our new transport addresses yet.
-
- The default is false, but when the user updates from a version that didn't have this flag,
- existing secondary transports are set to unpublished,
- so that an existing transport address doesn't suddenly get spammed with a lot of messages.
-
-| Param | Type | Required |
-|-------|------|----------|
-| `accountId` | `uint32` | ✓ |
-| `addr` | `str` | ✓ |
-| `unpublished` | `bool` | ✓ |
 
 ## Backup & import/export
 
@@ -1851,18 +1909,6 @@ rpc.export_backup(account_id: uint32, destination: str, passphrase: string | nul
 |-------|------|----------|
 | `accountId` | `uint32` | ✓ |
 | `destination` | `str` | ✓ |
-| `passphrase` | `string | null` | ✓ |
-
-### `export_self_keys`
-
-```
-rpc.export_self_keys(account_id: uint32, path: str, passphrase: string | null) → None
-```
-
-| Param | Type | Required |
-|-------|------|----------|
-| `accountId` | `uint32` | ✓ |
-| `path` | `str` | ✓ |
 | `passphrase` | `string | null` | ✓ |
 
 ### `get_backup`
@@ -1905,45 +1951,10 @@ Returns the text of the QR code for the running [`CommandApi::provide_backup`].
 |-------|------|----------|
 | `accountId` | `uint32` | ✓ |
 
-### `get_backup_qr_svg`
-
-```
-rpc.get_backup_qr_svg(account_id: uint32) → str
-```
-
-Returns the rendered QR code for the running [`CommandApi::provide_backup`].
-
- This QR code can be used in [`CommandApi::get_backup`] on a second device to
- retrieve the backup and setup this second device.
-
- This call will block until the QR code is ready,
- even if there is no concurrent call to [`CommandApi::provide_backup`],
- but will fail after 60 seconds to avoid deadlocks.
-
- @deprecated as of 2026-03; use `create_qr_svg(get_backup_qr())` instead.
-
- Returns the QR code rendered as an SVG image.
-
-| Param | Type | Required |
-|-------|------|----------|
-| `accountId` | `uint32` | ✓ |
-
 ### `import_backup`
 
 ```
 rpc.import_backup(account_id: uint32, path: str, passphrase: string | null) → None
-```
-
-| Param | Type | Required |
-|-------|------|----------|
-| `accountId` | `uint32` | ✓ |
-| `path` | `str` | ✓ |
-| `passphrase` | `string | null` | ✓ |
-
-### `import_self_keys`
-
-```
-rpc.import_self_keys(account_id: uint32, path: str, passphrase: string | null) → None
 ```
 
 | Param | Type | Required |
@@ -1961,6 +1972,7 @@ rpc.import_vcard(account_id: uint32, path: str) → list[uint32]
 Imports contacts from a vCard file located at the given path.
 
  Returns the ids of created/modified contacts in the order they appear in the vCard.
+ Contacts without a valid key are skipped.
 
 | Param | Type | Required |
 |-------|------|----------|
@@ -1976,6 +1988,7 @@ rpc.import_vcard_contents(account_id: uint32, vcard: str) → list[uint32]
 Imports contacts from a vCard.
 
  Returns the ids of created/modified contacts in the order they appear in the vCard.
+ Contacts without a valid key are skipped.
 
 | Param | Type | Required |
 |-------|------|----------|
@@ -2013,6 +2026,9 @@ rpc.get_webxdc_blob(account_id: uint32, instance_msg_id: uint32, path: str) → 
 Get blob encoded as base64 from a webxdc message
 
  path is the path of the file within webxdc archive
+
+ If the file is `icon.png` or `icon.jpg`,
+ loading it may fail if dimensions are unexpectedly large.
 
 | Param | Type | Required |
 |-------|------|----------|
@@ -2121,6 +2137,11 @@ rpc.send_webxdc_realtime_data(account_id: uint32, instance_msg_id: uint32, data:
 rpc.send_webxdc_status_update(account_id: uint32, instance_msg_id: uint32, update_str: str, descr: string | null) → None
 ```
 
+Sends a status update for a webxdc instance.
+
+ In a broadcast channel, an update sent by a subscriber goes to the channel owner only,
+ and its `info`, `document` and `summary` are ignored.
+
 | Param | Type | Required |
 |-------|------|----------|
 | `accountId` | `uint32` | ✓ |
@@ -2158,25 +2179,45 @@ rpc.get_locations(account_id: uint32, chat_id: integer | null, contact_id: integ
 | `timestampBegin` | `int64` | ✓ |
 | `timestampEnd` | `int64` | ✓ |
 
-## Provider info
-
-### `get_provider_info`
+### `is_sending_locations`
 
 ```
-rpc.get_provider_info(account_id: uint32, email: str) → ProviderInfo | None
+rpc.is_sending_locations(account_id: uint32) → bool
 ```
 
-Returns provider for the given domain.
-
- This function looks up domain in offline database.
-
- For compatibility, email address can be passed to this function
- instead of the domain.
+Returns whether any chat is sending locations.
 
 | Param | Type | Required |
 |-------|------|----------|
 | `accountId` | `uint32` | ✓ |
-| `email` | `str` | ✓ |
+
+### `set_location`
+
+```
+rpc.set_location(latitude: double, longitude: double, accuracy: double) → bool
+```
+
+Sets current location.
+
+ Returns true if location streaming is currently
+ enabled and locations should be updated.
+
+ Location is represented as latitude and longitude in degrees
+ and horizontal accuracy in meters.
+
+| Param | Type | Required |
+|-------|------|----------|
+| `latitude` | `double` | ✓ |
+| `longitude` | `double` | ✓ |
+| `accuracy` | `double` | ✓ |
+
+### `stop_sending_locations`
+
+```
+rpc.stop_sending_locations() → None
+```
+
+Stops sending locations to all chats.
 
 ## IO & network
 
@@ -2226,16 +2267,57 @@ Ends incoming or outgoing call.
 rpc.estimate_auto_deletion_count(account_id: uint32, from_server: bool, seconds: int64) → uint
 ```
 
-Estimate the number of messages that will be deleted
- by the set_config()-options `delete_device_after` or `delete_server_after`.
+Estimates the number of messages that will be deleted
+ by the `set_config()`-option `delete_device_after`.
+
  This is typically used to show the estimated impact to the user
  before actually enabling deletion of old messages.
+
+ Messages in the "Saved Messages" chat are not counted as they will not be deleted automatically.
+
+ Parameters:
+ - `from_server`: Deprecated, pass `false` here
+ - `seconds`: Count messages older than the given number of seconds.
+
+ Returns the number of messages that are older than the given number of seconds.
 
 | Param | Type | Required |
 |-------|------|----------|
 | `accountId` | `uint32` | ✓ |
 | `fromServer` | `bool` | ✓ |
 | `seconds` | `int64` | ✓ |
+
+### `get_app_version`
+
+```
+rpc.get_app_version(client_id: str, source_id: str) → AppSource | None
+```
+
+Get version information of a specific client and source
+ across all configured accounts and transports.
+
+ Returns the source with the highest `version_integer`.
+ If no matching version information is available at all, `None` is returned.
+
+ UIs shall call the function after a reasonable time after app start,
+ when most relays have reported the information they have, say 30 seconds.
+ After that, once a day.
+ (it is accepted if by the simple approach an update message is delayed.
+ an event was considered, but that seemed more complex for few benefit:
+ as we do not know if "late" relays will report "better" versions,
+ also there we would work with timeouts etc.)
+
+ If the reported `version_integer` is larger than the running app version,
+ the UI shall report to the user, that an update is available,
+ and, if possible, offer a direct update by the given URL.
+
+ Security note: consumers need to verify themselves
+ that downloaded app files are valid before installing them.
+
+| Param | Type | Required |
+|-------|------|----------|
+| `clientId` | `str` | ✓ |
+| `sourceId` | `str` | ✓ |
 
 ### `get_migration_error`
 
@@ -2341,9 +2423,26 @@ rpc.background_fetch(timeout_in_seconds: double) → None
 
 Performs a background fetch for all accounts in parallel with a timeout.
 
- The `AccountsBackgroundFetchDone` event is emitted at the end even in case of timeout.
+ For an account with IO stopped, the scheduler is paused
+ and every transport is fetched concurrently on a dedicated connection.
+ The account is done as soon as one transport received messages, the others stop.
+ Only one batch of messages is fetched per transport this way,
+ so a larger backlog is left to the next call or to started IO.
+
+ For an account with IO running, IMAP IDLE is interrupted on every transport
+ and the account is done once every transport is.
+
+ The call never waits for outgoing messages and never triggers sending them itself.
+ Received messages may still queue replies, securejoin handshakes for example,
+ which go out only while IO is running.
+ Use `is_sending_finished()` to tell whether the outgoing queue is empty.
+
+ The `AccountsBackgroundFetchDone` event is emitted at the end even in case of timeout,
+ and immediately if another background fetch is already running.
  Process all events until you get this one and you can safely return to the background
- without forgetting to create notifications caused by timing race conditions.
+ without forgetting to create a generic notification if no message was fetched.
+ The event carries no data identifying the call it belongs to,
+ so it marks your own call only if no concurrent background fetch is happening.
 
 | Param | Type | Required |
 |-------|------|----------|
@@ -2404,9 +2503,6 @@ Create a new, outgoing **broadcast channel**
  because the word "channel" already appears a lot in the code,
  which would make it hard to grep for it.
 
- After creation, the chat contains no recipients and is in _unpromoted_ state;
- see [`CommandApi::create_group_chat`] for more information on the unpromoted state.
-
  Returns the created chat's id.
 
 | Param | Type | Required |
@@ -2446,13 +2542,10 @@ rpc.get_connectivity(account_id: uint32) → uint32
 
 Get the current connectivity, i.e. whether the device is connected to the IMAP server.
  One of:
- - DC_CONNECTIVITY_NOT_CONNECTED (1000-1999): Show e.g. the string "Not connected" or a red dot
- - DC_CONNECTIVITY_CONNECTING (2000-2999): Show e.g. the string "Connecting…" or a yellow dot
- - DC_CONNECTIVITY_WORKING (3000-3999): Show e.g. the string "Getting new messages" or a spinning wheel
- - DC_CONNECTIVITY_CONNECTED (>=4000): Show e.g. the string "Connected" or a green dot
-
- We don't use exact values but ranges here so that we can split up
- states into multiple states in the future.
+ - DC_CONNECTIVITY_NOT_CONNECTED (1000): Show e.g. the string "Not connected" or a red dot
+ - DC_CONNECTIVITY_CONNECTING (2000): Show e.g. the string "Connecting…" or a yellow dot
+ - DC_CONNECTIVITY_WORKING (3000): Show e.g. the string "Getting new messages" or a spinning wheel
+ - DC_CONNECTIVITY_CONNECTED (4000): Show e.g. the string "Connected" or a green dot
 
  Meant as a rough overview that can be shown
  e.g. in the title of the main screen.
@@ -2523,18 +2616,6 @@ Get system info for an account.
 |-------|------|----------|
 | `accountId` | `uint32` | ✓ |
 
-### `get_push_state`
-
-```
-rpc.get_push_state(account_id: uint32) → NotifyState
-```
-
-Get the current push notification state.
-
-| Param | Type | Required |
-|-------|------|----------|
-| `accountId` | `uint32` | ✓ |
-
 ### `get_storage_usage_report_string`
 
 ```
@@ -2566,6 +2647,18 @@ Returns JSON with ICE servers, to be used for WebRTC video calls.
 | Param | Type | Required |
 |-------|------|----------|
 | `accountId` | `uint32` | ✓ |
+
+### `is_sending_finished`
+
+```
+rpc.is_sending_finished() → bool
+```
+
+Returns true if all accounts have empty outgoing message queue.
+
+ This API is intended to be used by UIs
+ to request that operating system does not put the application in background
+ while there are still outgoing messages that are not sent out.
 
 ### `leave_group`
 
@@ -2622,8 +2715,8 @@ rpc.remove_draft(account_id: uint32, chat_id: uint32) → None
 rpc.secure_join(account_id: uint32, qr: str) → uint32
 ```
 
-Continue a Setup-Contact or Verified-Group-Invite protocol
- started on another device with `get_chat_securejoin_qr_code_svg()`.
+Continue the SecureJoin protocol
+ started on another device with `get_chat_securejoin_qr_code()`.
  This function is typically called when `check_qr()` returns
  type=AskVerifyContact or type=AskVerifyGroup.
 
@@ -2632,15 +2725,12 @@ Continue a Setup-Contact or Verified-Group-Invite protocol
  During the handshake, info messages are added to the chat,
  showing progress, success or errors.
 
- Subsequent calls of `secure_join()` will abort previous, unfinished handshakes.
-
  See https://securejoin.delta.chat/ for details about both protocols.
 
  **qr**: The text of the scanned QR code. Typically, the same string as given
      to `check_qr()`.
 
  **returns**: The chat ID of the joined chat, the UI may redirect to the this chat.
-         A returned chat ID does not guarantee that the chat is protected or the belonging contact is verified.
 
 | Param | Type | Required |
 |-------|------|----------|
@@ -2715,6 +2805,12 @@ Test function.
 rpc.stop_background_fetch() → None
 ```
 
+Stops an ongoing `background_fetch()` call, making it return early
+ without waiting for the remaining transports or for the timeout.
+
+ The `AccountsBackgroundFetchDone` event is emitted as usual.
+ Does nothing if no background fetch is running.
+
 ### `stop_ongoing_process`
 
 ```
@@ -2726,3 +2822,17 @@ Signal an ongoing process to stop.
 | Param | Type | Required |
 |-------|------|----------|
 | `accountId` | `uint32` | ✓ |
+
+### `wait_for_all_work_done`
+
+```
+rpc.wait_for_all_work_done(account_id: uint32) → None
+```
+
+Waits until all transports are idle or failed and no background work is left.
+ Never returns unless I/O is started. Must ONLY be used by tests.
+
+| Param | Type | Required |
+|-------|------|----------|
+| `accountId` | `uint32` | ✓ |
+
