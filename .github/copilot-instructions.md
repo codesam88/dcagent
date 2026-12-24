@@ -25,7 +25,7 @@ The package lives in `src/dcagent/` and is split into three modules:
 
 Two concurrent execution paths run at runtime:
 
-1. **Event loop** — `deltachat2.Bot` dispatches incoming Delta Chat messages to handlers registered as a list of `(handler_fn, event_filter)` tuples. Handler signature: `(bot: Bot, accid: int, event) -> None`. All chat commands (`/help`, `/ping`, `/version`, `/alert`, `/admin`, `/heartbeat`, `/chats`, `/leave`) are admin-only and reject chats not in `ui.admin_chats`.
+1. **Event loop** — `deltachat2.Bot` dispatches incoming Delta Chat messages to handlers registered as a list of `(handler_fn, event_filter)` tuples. Handler signature: `(bot: Bot, accid: int, event) -> None`. `/help`, `/ping` and `/version` work in any chat; `/alert`, `/admin`, `/heartbeat`, `/chats` and `/leave` are admin-only and reject chats not in `ui.admin_chats`.
 
 2. **Socket listener thread** — Started as a daemon thread if `--listen-socket PATH` is passed to `serve`. Reads newline-delimited text commands (`alert`, `status`, `dcmsg`) from a Unix domain socket (mode `0600`), checks peer credentials via `SO_PEERCRED` (own UID or root only), bounds concurrency/lines/commands, handles each client in its own daemon thread, and returns a single `ok:`/`error:` line per command (`quit` replies `ok: goodbye`). Testmode (`dcmsg`) must stay off in production.
 
@@ -43,9 +43,9 @@ RPC calls use `deltachat2.Rpc` (a `deltachat2` client). Bot-level configuration 
 
 ## Testing
 
-Unit tests are in `tests/test_dcagent.py` using `pytest` with `unittest.mock.MagicMock` for the RPC layer. Integration/online tests (require a live Delta Chat environment) live alongside them and run only via `make test-online`.
+Unit tests are in `tests/test_dcagent.py` using `pytest` with `unittest.mock.MagicMock` for the RPC layer. Integration/online tests (require a live Delta Chat environment) live in `tests/integration/` and run only via `make test-online`.
 
-After any code change, run `make test` before asking for review.
+After any code change, run `make check` (and `make test-online` for live integration tests) before asking for review.
 
 ## Agent Rules
 
