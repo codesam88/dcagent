@@ -3,13 +3,13 @@
 #
 # Usage: sudo ./setup.sh [--pyz PATH] [--launch] [--uninstall]
 #
-#   --pyz PATH   use a local .pyz binary instead of downloading from Codeberg
+#   --pyz PATH   use a local .pyz binary instead of downloading from GitHub
 #   --launch     enable and start dcagent.service after installation
 #   --uninstall  stop and remove a previously installed dcagent
 
 set -euo pipefail
 
-CODEBERG_API="https://codeberg.org/api/v1/repos/codesam/dcagent/releases?limit=1"
+GITHUB_API="https://api.github.com/repos/codesam88/dcagent/releases?per_page=1"
 SCRIPTDIR="$(cd "$(dirname "$0")" && pwd)"
 INSTALL_BIN=/usr/local/bin/dcagent
 RUN_ACTIONS_BIN=/usr/local/bin/dcagent-run-actions
@@ -110,12 +110,16 @@ echo
 
 # Download binary if not supplied
 if [[ -z "$PYZ" ]]; then
-    RELEASE_JSON=$(curl -fsSL "$CODEBERG_API")
-    TAG=$(echo "$RELEASE_JSON" | python3 -c "import json,sys; print(json.load(sys.stdin)[0]['tag_name'])")
+    RELEASE_JSON=$(curl -fsSL "$GITHUB_API")
+    TAG=$(echo "$RELEASE_JSON" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d[0]['tag_name'] if d else '')")
+    if [[ -z "$TAG" ]]; then
+        echo "error: no GitHub releases found for codesam88/dcagent" >&2
+        exit 1
+    fi
     TMPFILE=$(mktemp /tmp/dcagent-XXXXXX.pyz)
     trap "rm -f '$TMPFILE'" EXIT
     run curl -fSL --progress-bar -o "$TMPFILE" \
-        "https://codeberg.org/codesam/dcagent/releases/download/$TAG/dcagent-${ARCH}.pyz"
+        "https://github.com/codesam88/dcagent/releases/download/$TAG/dcagent-${ARCH}.pyz"
     PYZ="$TMPFILE"
 fi
 
