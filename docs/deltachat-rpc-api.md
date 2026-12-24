@@ -2835,4 +2835,3 @@ Waits until all transports are idle or failed and no background work is left.
 | Param | Type | Required |
 |-------|------|----------|
 | `accountId` | `uint32` | ✓ |
-
