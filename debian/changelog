@@ -1,4 +1,4 @@
-dcagent (0.2.1-1) UNRELEASED; urgency=medium
+dcagent (0.2.0-1) UNRELEASED; urgency=medium
 
   * Initial Debian package (pre-release).
   * Install dcagent under /usr/bin and enable the systemd service.
