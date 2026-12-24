@@ -5,6 +5,11 @@ on:
     tags: ['v*']
     branches: ['test/**']
   workflow_dispatch:
+    inputs:
+      prerelease:
+        description: "Mark the release as a pre-release"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -91,8 +96,14 @@ jobs:
     if: github.ref_type == 'tag'
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
 
     steps:
+      - uses: actions/checkout@v7
+
       - name: Download dist artifacts
         uses: actions/download-artifact@v8
         with:
@@ -100,11 +111,37 @@ jobs:
           merge-multiple: true
           path: dist/release
 
+      - name: Determine prerelease
+        id: prerelease
+        run: |
+          prerelease=false
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            prerelease="${{ inputs.prerelease }}"
+          elif [[ "${GITHUB_REF_NAME}" == *-* ]]; then
+            prerelease=true
+          fi
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+
+      - name: Generate release notes
+        run: python3 scripts/release_notes.py "${GITHUB_REF_NAME#v}" > dist/release/RELEASE_NOTES.md
+
+      - name: Generate checksums
+        run: |
+          cd dist/release
+          sha256sum ./*.pyz ./*.deb > SHA256SUMS
+
       - name: Publish release
         uses: softprops/action-gh-release@v3
         with:
+          body_path: dist/release/RELEASE_NOTES.md
+          prerelease: ${{ steps.prerelease.outputs.prerelease }}
           files: |
             dist/release/*.pyz
             dist/release/*.deb
-          generate_release_notes: true
+            dist/release/SHA256SUMS
           fail_on_unmatched_files: true
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v1
+        with:
+          subject-path: "dist/release/*.pyz,dist/release/*.deb"
