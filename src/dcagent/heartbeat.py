@@ -18,6 +18,11 @@ import dcagent.bot as _bot
 
 log = logging.getLogger(__name__)
 
+# Maximum number of remote nodes tracked in last_seen.  Bounded to protect
+# memory against spoofed or unexpected heartbeat senders; when full, the
+# oldest (first inserted) entry is evicted.
+MAX_TRACKED_NODES = 256
+
 
 class HeartbeatState:
     """Heartbeat protocol state, sender thread, and message handler."""
@@ -48,6 +53,11 @@ class HeartbeatState:
 
     def _mark_seen(self, addr: str) -> None:
         with self.lock:
+            if addr not in self.last_seen and len(self.last_seen) >= MAX_TRACKED_NODES:
+                oldest = next(iter(self.last_seen))
+                del self.last_seen[oldest]
+                self.offline.discard(oldest)
+                log.debug("Heartbeat node table full; evicted oldest node %s", oldest)
             self.last_seen[addr] = time.monotonic()
 
     def _is_master(self, our_addr: str, last_seen: dict[str, float], offline: set[str], now: float) -> bool:
@@ -118,9 +128,20 @@ class HeartbeatState:
             parts = (msg.text or "").split()
             if len(parts) < 3 or parts[0] != "tick":
                 return
-            addr = parts[1]
-            self._mark_seen(addr)
-            log.debug("Tick received from %s seq=%s", addr, parts[2])
+            payload_addr = parts[1]
+            try:
+                contact = bot.rpc.get_contact(accid, msg.from_id)
+            except Exception as exc:
+                log.warning("Failed to resolve heartbeat sender contact %r: %s", msg.from_id, exc)
+                return
+            sender_addr = getattr(contact, "address", None) or getattr(contact, "addr", None)
+            if not isinstance(sender_addr, str) or not sender_addr:
+                log.warning("Heartbeat sender contact %r has no address", msg.from_id)
+                return
+            if payload_addr != sender_addr and payload_addr.split("(", 1)[0] != sender_addr:
+                log.debug("Heartbeat payload address %r does not match sender %r", payload_addr, sender_addr)
+            self._mark_seen(sender_addr)
+            log.debug("Tick received from %s seq=%s", sender_addr, parts[2])
 
         return _on_heartbeat
 

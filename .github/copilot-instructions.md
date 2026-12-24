@@ -17,16 +17,17 @@ uv run pytest tests/test_dcagent.py::test_socket_dispatch_alert_success  # Singl
 
 ## Architecture
 
-The package lives in `src/dcagent/` and is split into two files:
+The package lives in `src/dcagent/` and is split into three modules:
 
 - **`bot.py`** — CLI argument parsing, account lifecycle commands (`init`, `config`, `admin`, `alert`, `heartbeat`, `serve`), and a minimal stub `run_bot()` that the event loop calls.
 - **`agent.py`** — Overrides `run_bot()` with the full implementation: registers message handlers and starts the Unix socket listener thread. It is the CLI entry point (`dcagent = "dcagent.agent:main"`).
+- **`heartbeat.py`** — Heartbeat sender thread and handler. Sender addresses are derived from `rpc.get_contact(...)` rather than the message payload; tracked nodes are bounded.
 
 Two concurrent execution paths run at runtime:
 
-1. **Event loop** — `deltachat2.Bot` dispatches incoming Delta Chat messages to handlers registered as a list of `(handler_fn, event_filter)` tuples. Handler signature: `(bot: Bot, accid: int, event) -> None`.
+1. **Event loop** — `deltachat2.Bot` dispatches incoming Delta Chat messages to handlers registered as a list of `(handler_fn, event_filter)` tuples. Handler signature: `(bot: Bot, accid: int, event) -> None`. All chat commands (`/help`, `/ping`, `/version`, `/alert`, `/admin`, `/heartbeat`, `/chats`, `/leave`) are admin-only and reject chats not in `ui.admin_chats`.
 
-2. **Socket listener thread** — Started as a daemon thread if `--listen-socket PATH` is passed to `serve`. Reads newline-delimited text commands (`alert`, `status`, `dcmsg`) from a Unix domain socket, handles each client in its own daemon thread, and returns a single `ok:`/`error:` line per command (`quit` replies `ok: goodbye`).
+2. **Socket listener thread** — Started as a daemon thread if `--listen-socket PATH` is passed to `serve`. Reads newline-delimited text commands (`alert`, `status`, `dcmsg`) from a Unix domain socket (mode `0600`), checks peer credentials via `SO_PEERCRED` (own UID or root only), bounds concurrency/lines/commands, handles each client in its own daemon thread, and returns a single `ok:`/`error:` line per command (`quit` replies `ok: goodbye`). Testmode (`dcmsg`) must stay off in production.
 
 RPC calls use `deltachat2.Rpc` (a `deltachat2` client). Bot-level configuration is persisted via `rpc.set_config(accid, "ui.<key>", value)` — e.g. `ui.admin_chats` stores the admin group chat IDs.
 

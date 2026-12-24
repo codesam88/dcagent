@@ -15,17 +15,23 @@ On every other node, send `/heartbeat INVITE` to join using the invite link.
 ## Message format
 
 ```
-heartbeat <addr> <seq>
+tick <addr>(<bot_name>) <seq>
 ```
 
-- `addr` — the node's email address (unique; authenticated and verified by Delta Chat)
+- `addr` — the node's email address, with the bot display name in parentheses
 - `seq` — monotonically increasing integer per node; allows detecting restarts
 
 Example:
 
 ```
-heartbeat bot@example.com 42
+tick bot@example.com(agent) 42
 ```
+
+The `addr` in the payload is informational only: receivers derive the sender
+address from the authenticated Delta Chat contact (`msg.from_id` via
+`get_contact`) and use that as the `last_seen` key. Heartbeats from outside
+configured heartbeat chats are ignored. The number of tracked nodes is bounded
+(default 256; the oldest entry is evicted when full).
 
 ## Timing
 

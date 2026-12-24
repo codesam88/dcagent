@@ -14,7 +14,8 @@ Subcommands:
     admin [INVITE]         – print admin-group invite link, or join one via SecureJoin
     alert [INVITE]         – print alert-chat invite link, or join one via SecureJoin
     heartbeat [INVITE]     – print heartbeat-chat invite link, or join one via SecureJoin
-    serve [--listen-socket PATH] [--testmode]    – run the bot (event loop + optional socket listener)
+    serve [--listen-socket PATH] [--download-limit BYTES] [--testmode]
+                           – run the bot (event loop + optional socket listener)
 
 Socket input format:
     <command> [args...]
@@ -459,6 +460,10 @@ def do_serve(rpc: Rpc, args: Namespace) -> None:
     accid = _get_account(rpc)
     _ensure_configured(rpc, accid)
 
+    # Limit downloads (bytes; 0 = unlimited). The bot only needs small text
+    # messages, so a low default prevents large attachments from being fetched.
+    rpc.set_config(accid, "download_limit", str(args.download_limit))
+
     run_bot(
         rpc,
         accid,
@@ -564,6 +569,13 @@ def _build_parser() -> ArgumentParser:
         type=int,
         default=int(os.environ.get("DCAGENT_HEARTBEAT", "60")),
         help="heartbeat interval in seconds (default: %(default)s, env: DCAGENT_HEARTBEAT)",
+    )
+    p.add_argument(
+        "--download-limit",
+        metavar="BYTES",
+        type=int,
+        default=int(os.environ.get("DCAGENT_DOWNLOAD_LIMIT", "10240")),
+        help="maximum download size in bytes, 0 = unlimited (default: %(default)s, env: DCAGENT_DOWNLOAD_LIMIT)",
     )
     p.add_argument(
         "--testmode",

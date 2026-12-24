@@ -12,6 +12,7 @@ import logging
 import os
 import socket
 import stat
+import struct
 import threading
 import time
 from datetime import datetime
@@ -30,6 +31,11 @@ _testmode = False
 # Last selfstatus value written per account, to skip redundant config writes.
 _last_selfstatus: dict[int, str] = {}
 
+# Socket listener limits
+_MAX_CONCURRENT_CONNECTIONS = 16
+_MAX_LINE_BYTES = 4096
+_MAX_COMMANDS_PER_CONNECTION = 64
+
 
 # ---------------------------------------------------------------------------
 # Socket listener
@@ -44,6 +50,30 @@ def _ensure_unix_socket(path: str) -> None:
         else:
             log.debug("Removing stale socket %s", path)
         os.remove(path)
+
+
+def _peer_credentials(conn: socket.socket) -> tuple[int, int, int] | None:
+    """Return (pid, uid, gid) of a Unix socket peer via SO_PEERCRED, or None."""
+    if not hasattr(socket, "SO_PEERCRED"):
+        return None
+    try:
+        raw = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+        return struct.unpack("3i", raw)
+    except (OSError, struct.error) as exc:
+        log.debug("Could not read peer credentials: %s", exc)
+        return None
+
+
+def _peer_allowed(conn: socket.socket, expected_uid: int | None = None) -> bool:
+    """Return True if the peer is owned by the bot user or root (uid 0)."""
+    if not hasattr(socket, "SO_PEERCRED"):
+        # No SO_PEERCRED on this platform; access is restricted by socket mode 0600.
+        return True
+    creds = _peer_credentials(conn)
+    if creds is None:
+        return False
+    uid = expected_uid if expected_uid is not None else os.getuid()
+    return creds[1] in (0, uid)
 
 
 def _handle_alert_state(category: str, message: str, alert_map: dict[str, str]) -> str | None:
@@ -147,19 +177,29 @@ def _socket_dispatch(line: str, accid: int, rpc: Rpc, status_map: dict, alert_ma
 
 def _handle_client(conn: socket.socket, accid: int, rpc: Rpc, status_map: dict, alert_map: dict) -> None:
     """Handle a single client connection, buffering input by newline."""
-    buffer = ""
+    buffer = b""
+    command_count = 0
     try:
         while True:
             data = conn.recv(1024)
             if not data:
                 break
-            buffer += data.decode()
+            buffer += data
             # Process all complete lines (ending with \n)
-            while "\n" in buffer:
-                line, buffer = buffer.split("\n", 1)
-                line = line.strip()
+            while b"\n" in buffer:
+                raw_line, buffer = buffer.split(b"\n", 1)
+                if len(raw_line) > _MAX_LINE_BYTES:
+                    log.warning("Closing socket client: line exceeds %d bytes", _MAX_LINE_BYTES)
+                    conn.sendall(b"error: line too long\n")
+                    return
+                line = raw_line.decode(errors="replace").strip()
                 if not line:
                     continue
+                if command_count >= _MAX_COMMANDS_PER_CONNECTION:
+                    log.warning("Closing socket client: more than %d commands", _MAX_COMMANDS_PER_CONNECTION)
+                    conn.sendall(b"error: too many commands\n")
+                    return
+                command_count += 1
                 if line == "quit":
                     conn.sendall(b"ok: goodbye\n")
                     return
@@ -169,10 +209,29 @@ def _handle_client(conn: socket.socket, accid: int, rpc: Rpc, status_map: dict, 
                 except Exception as exc:
                     log.exception("Error handling socket line %r: %s", line, exc)
                     conn.sendall(b"error: internal error\n")
+            if len(buffer) > _MAX_LINE_BYTES:
+                log.warning("Closing socket client: line exceeds %d bytes", _MAX_LINE_BYTES)
+                conn.sendall(b"error: line too long\n")
+                return
     except Exception as exc:
         log.debug("Client connection error: %s", exc)
     finally:
         conn.close()
+
+
+def _handle_client_thread(
+    conn: socket.socket,
+    accid: int,
+    rpc: Rpc,
+    status_map: dict,
+    alert_map: dict,
+    semaphore: threading.Semaphore,
+) -> None:
+    """Run _handle_client and release the concurrency slot when finished."""
+    try:
+        _handle_client(conn, accid, rpc, status_map, alert_map)
+    finally:
+        semaphore.release()
 
 
 def _socket_listener_unix(path: str, accid: int, rpc: Rpc, status_map: dict, alert_map: dict) -> None:
@@ -180,18 +239,38 @@ def _socket_listener_unix(path: str, accid: int, rpc: Rpc, status_map: dict, ale
     _ensure_unix_socket(path)
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     sock.bind(path)
+    os.chmod(path, 0o600)
     sock.listen(5)
     log.info("Socket listener started on %s (unix)", path)
+    semaphore = threading.Semaphore(_MAX_CONCURRENT_CONNECTIONS)
 
     try:
         while True:
             try:
                 conn, _ = sock.accept()
-                threading.Thread(
-                    target=_handle_client,
-                    args=(conn, accid, rpc, status_map, alert_map),
-                    daemon=True,
-                ).start()
+                if not _peer_allowed(conn):
+                    creds = _peer_credentials(conn)
+                    log.warning("Rejected socket connection from disallowed peer: %s", creds)
+                    conn.close()
+                    continue
+                if not semaphore.acquire(blocking=False):
+                    log.warning("Too many concurrent socket connections; rejecting connection")
+                    try:
+                        conn.sendall(b"error: too many connections\n")
+                    except OSError:
+                        pass
+                    conn.close()
+                    continue
+                try:
+                    threading.Thread(
+                        target=_handle_client_thread,
+                        args=(conn, accid, rpc, status_map, alert_map, semaphore),
+                        daemon=True,
+                    ).start()
+                except Exception:
+                    semaphore.release()
+                    conn.close()
+                    raise
             except Exception as exc:
                 log.exception("Error accepting connection: %s", exc)
     finally:
@@ -226,30 +305,41 @@ def _on_new_message(bot: Bot, accid: int, event) -> None:
 
 def _on_help(bot: Bot, accid: int, event) -> None:
     msg = event.msg
+    if msg.chat_id not in _bot._get_admin_chats(bot.rpc, accid):
+        bot.rpc.send_msg(accid, msg.chat_id, MsgData(text="❌ Only admins can use /help"))
+        return
     bot_name = bot.rpc.get_config(accid, "displayname") or APP_NAME
     help_text = (
         f"👋 Hi! I am {bot_name}.\n\n"
-        "Commands:\n"
+        "All commands are admin-only:\n"
         "  /help       – show this\n"
         "  /ping       – check I'm alive\n"
         "  /version    – show dcagent version\n"
-        "  /alert      – manage alert chat (admin only)\n"
-        "  /admin      – manage admin chat (admin only)\n"
-        "  /heartbeat  – manage heartbeat chat (admin only)\n"
-        "  /chats      – list managed chats (admin only)\n"
-        "  /leave      – leave a chat (admin only)"
+        "  /alert      – manage alert chat\n"
+        "  /admin      – manage admin chat\n"
+        "  /heartbeat  – manage heartbeat chat\n"
+        "  /chats      – list managed chats\n"
+        "  /leave      – leave a chat"
     )
     bot.rpc.send_msg(accid, msg.chat_id, MsgData(text=help_text))
 
 
 def _on_ping(bot: Bot, accid: int, event) -> None:
-    bot.rpc.send_msg(accid, event.msg.chat_id, MsgData(text="Pong! 🏓"))
+    msg = event.msg
+    if msg.chat_id not in _bot._get_admin_chats(bot.rpc, accid):
+        bot.rpc.send_msg(accid, msg.chat_id, MsgData(text="❌ Only admins can use /ping"))
+        return
+    bot.rpc.send_msg(accid, msg.chat_id, MsgData(text="Pong! 🏓"))
 
 
 def _on_version(bot: Bot, accid: int, event) -> None:
     """Handle /version command: show dcagent version."""
+    msg = event.msg
+    if msg.chat_id not in _bot._get_admin_chats(bot.rpc, accid):
+        bot.rpc.send_msg(accid, msg.chat_id, MsgData(text="❌ Only admins can use /version"))
+        return
     version = _bot._get_version()
-    bot.rpc.send_msg(accid, event.msg.chat_id, MsgData(text=f"dcagent {version}"))
+    bot.rpc.send_msg(accid, msg.chat_id, MsgData(text=f"dcagent {version}"))
 
 
 def _on_alert(bot: Bot, accid: int, event) -> None:
