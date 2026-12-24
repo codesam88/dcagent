@@ -26,6 +26,18 @@ where accounts are free and nobody judges you for talking to bots.
 | Heartbeat chat | `heartbeat [INVITE]` | `/heartbeat [INVITE]` ★ | Print or join given invite for heartbeat protocol |
 | Serve | `serve [opts]` | — | Start the agent (including socket listener and heartbeat threads) |
 
+### Serve Options
+
+| Option | Default | Description |
+|---|---|---|
+| `--listen-socket PATH` | env `DCAGENT_LISTEN_SOCKET` | Unix domain socket path for external commands |
+| `--heartbeat SECONDS` | `60` (env `DCAGENT_HEARTBEAT`) | Heartbeat broadcast interval |
+| `--download-limit BYTES` | `10240` (env `DCAGENT_DOWNLOAD_LIMIT`) | Maximum download size in bytes; `0` = unlimited |
+| `--testmode` | off | Enable the `dcmsg` socket command (testing only) |
+
+Global options: `-v` / `--version`, `--account-db PATH` (env `DCAGENT_ACCOUNT_DB`),
+`--log-file PATH` (env `DCAGENT_LOG_FILE`), `--log-level LEVEL` (env `DCAGENT_LOG_LEVEL`).
+
 ### Additional Chat Commands
 
 | Command | Syntax | Description |
@@ -35,6 +47,10 @@ where accounts are free and nobody judges you for talking to bots.
 | Leave chat | `/leave CHATID` ★ | Leave and unregister a chat |
 
 ★ admin only — all chat commands require membership in an admin chat.
+
+The full CLI reference is available via `dcagent --help`, `dcagent <command> --help`,
+and `man dcagent` (installed by the Debian/Ubuntu package; regenerate locally with
+`make man`).
 
 ### Socket Commands
 
@@ -47,6 +63,19 @@ Each command returns a single `ok: ...` or `error: ...` response line; send `qui
 | `alert` | `alert <category> [message]` | Send message to all alert chats. See handling of alert messages for details. |
 | `status` | `status <key> <value>` | Set bot status. See handling of bot status field for details. |
 | `dcmsg` | `dcmsg <message>` | Send a raw message to all admin chats (only available in `--testmode`). |
+
+### Sending from scripts
+
+`dcagent-send` (shipped in `examples/home-assistant/`, install it on `PATH`)
+sanitizes and sends a single command:
+
+```bash
+dcagent-send alert <category> [message]
+dcagent-send status <key> <value>
+```
+
+It reads `DCAGENT_LISTEN_SOCKET` (default `/run/dcagent/dcagent.sock`) and
+requires netcat with Unix socket support (`nc -U`).
 
 ## Requirements
 
@@ -200,7 +229,8 @@ examples/actions/disk-space-alert | nc -U /run/dcagent/dcagent.sock
 
 See [examples/home-assistant/README.md](examples/home-assistant/README.md) for the
 optional `dcagent-http-bridge` loopback HTTP bridge (and an MQTT alternative)
-exposing alerts and status to dcagent.
+exposing alerts and status to dcagent. That README includes setup, usage
+examples, an HTTP API reference, and the bridge CLI/configuration reference.
 
 ## Deployment
 
@@ -322,6 +352,17 @@ Send alerts or status updates via the socket:
 echo "alert Disk /data is 95% full" | nc -U /run/dcagent/dcagent.sock
 echo "status 01_reboot [needs-reboot]" | nc -U /run/dcagent/dcagent.sock
 ```
+
+To grant another user access, add it to the `dcagent` group (the socket is
+`0660`, owned by `dcagent:dcagent`):
+
+```bash
+sudo usermod -aG dcagent <user>
+```
+
+That user can then run `dcagent-send` or `nc -U`. The bot also verifies the
+peer via `SO_PEERCRED` (owner, root, or `dcagent` group member, primary or
+supplementary). Keep the group restricted to trusted monitoring users.
 
 Check status and logs:
 
