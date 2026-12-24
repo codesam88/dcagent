@@ -31,8 +31,8 @@ jobs:
           uv tool install pre-commit
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Run tests
-        run: make test
+      - name: Run checks
+        run: make check
 
   build:
     name: build (${{ matrix.arch }})
