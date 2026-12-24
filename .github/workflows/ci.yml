@@ -28,11 +28,6 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
 
-      - name: Install pre-commit
-        run: |
-          uv tool install pre-commit
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
       - name: Run checks
         run: make check
 
@@ -50,27 +45,8 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
 
-      - name: Build deb
-        run: make deb
-
-      - name: Inspect deb
-        run: |
-          dpkg-deb -I dist/*.deb
-          dpkg-deb -c dist/*.deb
-
-      - name: Lint deb
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y lintian
-          lintian dist/*.deb
-
-      - name: Install deb in clean containers
-        run: |
-          for image in debian:trixie ubuntu:24.04; do
-            echo "== $image =="
-            docker run --rm -v "$PWD/dist:/dist" "$image" bash -c \
-              "apt-get update && apt-get install -y /dist/*.deb && dcagent --version"
-          done
+      - name: Build and validate deb
+        run: make deb-check
 
   workflow-lint:
     runs-on: ubuntu-latest
@@ -80,21 +56,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Run actionlint
-        run: |
-          curl -fsSL -o /tmp/actionlint.tar.gz \
-            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
-          tar -xzf /tmp/actionlint.tar.gz -C /tmp
-          /tmp/actionlint -color
-
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
 
-      - name: Run zizmor
-        run: |
-          uv tool install zizmor==1.33.1
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          zizmor --min-severity low .github/workflows
+      - name: Lint workflows
+        run: make workflow-lint

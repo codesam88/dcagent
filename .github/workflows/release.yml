@@ -33,11 +33,6 @@ jobs:
           enable-cache: false
           cache-dependency-glob: uv.lock
 
-      - name: Install pre-commit
-        run: |
-          uv tool install pre-commit
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
       - name: Run checks
         run: make check
 
@@ -50,10 +45,8 @@ jobs:
         include:
           - os: ubuntu-latest
             arch: x86_64
-            deb_arch: amd64
           - os: ubuntu-24.04-arm
             arch: aarch64
-            deb_arch: arm64
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -68,23 +61,8 @@ jobs:
           enable-cache: false
           cache-dependency-glob: uv.lock
 
-      - name: Compute version
-        id: version
-        run: |
-          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
-            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-          else
-            version=$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')
-            echo "version=${version:-0.0.0}" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Build dist
-        run: make dist
-
-      - name: Build deb
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: scripts/build-deb.sh dist/dcagent-${{ matrix.arch }}.pyz ${{ matrix.deb_arch }} "$VERSION"
+      - name: Build dist and deb
+        run: make deb
 
       - name: Upload dist artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
