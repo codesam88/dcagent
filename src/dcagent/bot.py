@@ -332,7 +332,13 @@ def _get_config_output(rpc: Rpc, accid: int, key: str | None = None, value: str 
         # Get or set specific key
         if value is not None:
             rpc.set_config(accid, key, value)
-        result = rpc.get_config(accid, key)
+        if key in ("addr", "configured_addr"):
+            # Newer cores removed the configured_addr config key; report the
+            # primary transport address instead.
+            addrs = get_addrs(rpc, accid)
+            result: str | None = addrs[0] if addrs else None
+        else:
+            result = rpc.get_config(accid, key)
         output.append(f"{key}={result!r}")
     else:
         # Dump all config keys
