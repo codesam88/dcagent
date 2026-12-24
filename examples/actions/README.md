@@ -10,8 +10,8 @@ caller (scheduler) redirects these outputs to a socket exposed by dcagent.
 - Scheduling: Each action can output one or more alert messages (`alert
   <category> <message>`) and/or set a field in the bot's status line (`status
   <key> <value>`). An external scheduler such as Cron can be used to launch the
-  scripts and forward the output to the dcagent pipe listener. For detailed
-  syntax see the [pipe command reference](../../README.md#pipe-commands).
+  scripts and forward the output to the dcagent socket listener. For detailed
+  syntax see the [socket command reference](../../README.md#socket-commands).
 
 - Configuration: scripts should use `DCAGENT_CONFIG_PATH` (default:
   `/etc/dcagent`) and source its dcagent.conf for global settings, then source an
@@ -61,7 +61,7 @@ point exceeding a threshold. Configure via environment variables or
 status update (`status 30_disk home:72%`). Configure via environment variables or
 `$DCAGENT_CONFIG_PATH/conf.d/disk-status.conf`. Action scripts source
 `$DCAGENT_CONFIG_PATH/dcagent.conf` and then the per-script config so they inherit the configured
-`DCAGENT_PIPE_PATH` by default. Override the emitted status key with
+`DCAGENT_LISTEN_SOCKET` by default. Override the emitted status key with
 `DISK_STATUS_KEY`:
 
 | Variable         | Default | Description                          |

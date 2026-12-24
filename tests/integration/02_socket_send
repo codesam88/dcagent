@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Test end-to-end message delivery via the named pipe.
+# Test end-to-end message delivery via the Unix domain socket.
 # Requires AGENT to have joined OWNER's alert chat (01_alert_join).
 
 set -euo pipefail
@@ -16,14 +16,21 @@ wait_for_log "$OWNER_LOG" "Listening at" "$TIMEOUT"
 
 echo "==> Starting AGENT serve ..."
 > "$AGENT_LOG"
-$AGENT serve --listen-socket "$AGENT_PIPE" >> "$AGENT_LOG" 2>&1 &
+$AGENT serve --listen-socket "$AGENT_SOCKET" >> "$AGENT_LOG" 2>&1 &
 AGENT_PID=$!
 wait_for_log "$AGENT_LOG" "Listening at" "$TIMEOUT"
-wait_for_file "$AGENT_PIPE" 10
+wait_for_log "$AGENT_LOG" "Socket listener started on" "$TIMEOUT"
 
 MSG="hello from integration test $$"
 echo "==> Sending: $MSG"
-printf 'alert test-alert %s\nquit\n' "$MSG" | nc -U "$AGENT_PIPE"
+RESPONSE=$(send_command "alert test-alert $MSG")
+if ! grep -q '^ok: alert sent$' <<< "$RESPONSE"; then
+    fatal_abort "unexpected socket response: $RESPONSE"
+fi
+if ! grep -q '^ok: goodbye$' <<< "$RESPONSE"; then
+    fatal_abort "missing goodbye acknowledgement: $RESPONSE"
+fi
+echo "OK: socket acknowledged alert"
 
 echo "==> Waiting for OWNER to receive the message ..."
 wait_for_log "$OWNER_LOG" "$MSG" "$TIMEOUT"

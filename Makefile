@@ -1,4 +1,4 @@
-.PHONY: run test test-scripts test-online test-all lint format dist install uninstall docs tags clean help
+.PHONY: setup-dev run test test-scripts test-online test-all lint format dist install uninstall docs tags clean help
 
 ARCH := $(shell uname -m)
 DIST_PYZ := dist/dcagent-$(ARCH).pyz
@@ -7,6 +7,7 @@ DIST_PYZ := dist/dcagent-$(ARCH).pyz
 help:
 	@echo "dcagent - Makefile targets"
 	@echo ""
+	@echo "  setup-dev        - Install uv (if needed) and all project/dev dependencies"
 	@echo "  run              - Start the agent"
 	@echo "  check            - Run pre-commit checks, auto-format, linting, unit tests"
 	@echo "  format           - Auto-format code (ruff/Black)"
@@ -19,6 +20,19 @@ help:
 	@echo "  tags             - Generate ctags for src/ (ctags)"
 	@echo "  clean            - Clean build artifacts"
 	@echo "  help             - Show this help message"
+
+# Install uv if needed, then install the project and all dev dependencies
+setup-dev:
+	@if ! command -v uv >/dev/null 2>&1; then \
+		echo "uv not found — installing it..."; \
+		curl -LsSf https://astral.sh/uv/install.sh | sh; \
+	fi
+	@export PATH="$$HOME/.local/bin:$$HOME/.cargo/bin:$$PATH"; \
+	command -v uv >/dev/null 2>&1 || { echo "error: uv is not on PATH"; exit 1; }; \
+	uv sync; \
+	uv run ruff --version; \
+	uv run pre-commit --version; \
+	uv run pytest --version
 
 # Run the agent
 run:
@@ -33,7 +47,7 @@ test-scripts:
 check: test-scripts
 	uv run ruff check --fix
 	uv run pytest
-	pre-commit run --all-files
+	uv run pre-commit run --all-files
 
 # Run integration tests against a live chatmail server (runs unit tests first)
 test-online:
@@ -47,10 +61,15 @@ test: check test-online
 format:
 	uv run ruff format
 
-# Build release binary for the current architecture
+# Build release binary for the current architecture, using the dependency
+# versions pinned in uv.lock. Shiv's own pip resolution would otherwise pull
+# incompatible latest releases (e.g. deltachat2 2.x).
 dist:
 	mkdir -p dist
-	uv run shiv -c dcagent -o $(DIST_PYZ) .
+	rm -rf dist/deps
+	uv export --no-hashes --no-dev --no-emit-project -o dist/requirements.txt
+	uv pip install --python "$$(uv run --quiet python -c 'import sys; print(sys.executable)')" --target dist/deps -r dist/requirements.txt
+	uv run --quiet shiv --site-packages dist/deps -c dcagent -o $(DIST_PYZ) . --no-deps
 	@echo
 	@echo "Test generated binary:"
 	$(DIST_PYZ) -v

@@ -14,7 +14,7 @@ AGENT_DIR="$OUT_DIR/agent"
 OWNER="$DCAGENT --account-db $OWNER_DIR"
 AGENT="$DCAGENT --account-db $AGENT_DIR"
 
-AGENT_PIPE="$AGENT_DIR/cmd.pipe"
+AGENT_SOCKET="$AGENT_DIR/cmd.sock"
 OWNER_LOG="$OUT_DIR/owner-serve.log"
 AGENT_LOG="$OUT_DIR/agent-serve.log"
 
@@ -46,6 +46,13 @@ wait_for_file() {
             fatal_abort "$path did not appear after ${timeout}s"
         fi
     done
+}
+
+# Send one newline-terminated command to the agent socket and print all
+# response lines (including the goodbye acknowledgement from quit).
+send_command() {
+    local command="$1"
+    printf '%s\nquit\n' "$command" | nc -U "$AGENT_SOCKET"
 }
 
 dump_logs() {

@@ -14,8 +14,8 @@ error condition.
 Dependencies:
   distro-info    apt install distro-info
 
-Pipe the output to a socket listener via netcat:
-  distro-info | nc -U /run/dcagent/dcagent.sock
+Send the output to the dcagent socket via netcat:
+  distro-info | nc -U $DCAGENT_LISTEN_SOCKET
 
 Usage:
   Run from a systemd timer or cron, e.g. daily:

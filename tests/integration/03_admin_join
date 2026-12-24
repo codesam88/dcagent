@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# Test that a pipe message from AGENT is forwarded to OWNER's admin channel.
-# AGENT takes OWNER's admin invite as an alert chat, so pipe messages land there.
+# Test that a socket message from AGENT is forwarded to OWNER's admin channel.
+# AGENT takes OWNER's admin invite as an alert chat, so socket messages land there.
 # Requires accounts to be provisioned (00_provision).
 
 set -euo pipefail
@@ -24,14 +24,17 @@ $AGENT alert "$INVITE" 2>/dev/null
 
 echo "==> Starting AGENT serve ..."
 > "$AGENT_LOG"
-$AGENT serve --listen-socket "$AGENT_PIPE" >> "$AGENT_LOG" 2>&1 &
+$AGENT serve --listen-socket "$AGENT_SOCKET" >> "$AGENT_LOG" 2>&1 &
 AGENT_PID=$!
 wait_for_log "$AGENT_LOG" "Listening at" "$TIMEOUT"
-wait_for_file "$AGENT_PIPE" 10
+wait_for_log "$AGENT_LOG" "Socket listener started on" "$TIMEOUT"
 
 echo "==> Sending test message via socket ..."
-TOKEN="pipe-admin-test-$$-$RANDOM"
-printf 'alert test-admin %s\nquit\n' "$TOKEN" | nc -U "$AGENT_PIPE"
+TOKEN="socket-admin-test-$$-$RANDOM"
+RESPONSE=$(send_command "alert test-admin $TOKEN")
+if ! grep -q '^ok: alert sent$' <<< "$RESPONSE"; then
+    fatal_abort "unexpected socket response: $RESPONSE"
+fi
 
 echo "==> Waiting for OWNER to receive the message in ADMIN group..."
 wait_for_log "$OWNER_LOG" "$TOKEN" "$TIMEOUT"

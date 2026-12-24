@@ -3,7 +3,7 @@ dcagent bot — lifecycle commands, RPC infrastructure, and CLI entry point.
 
 Provides the do_* lifecycle commands (init, config, admin, serve),
 shared helpers, and main(). run_bot() has a minimal default implementation
-that agent.py overrides with the full handler/pipe stack.
+that agent.py overrides with the full handler/socket stack.
 
 Usage:
     dcagent [--account-db PATH] [--log-level LEVEL] [--log-file PATH] <subcommand> [args]
@@ -14,9 +14,9 @@ Subcommands:
     admin [INVITE]         – print admin-group invite link, or join one via SecureJoin
     alert [INVITE]         – print alert-chat invite link, or join one via SecureJoin
     heartbeat [INVITE]     – print heartbeat-chat invite link, or join one via SecureJoin
-    serve [--pipe-path PATH] [--testmode]    – run the bot (event loop + optional pipe listener)
+    serve [--listen-socket PATH] [--testmode]    – run the bot (event loop + optional socket listener)
 
-Pipe input format:
+Socket input format:
     <command> [args...]
 
     alert <category> [message]   update alert state; only sends if state changed or category=""
@@ -428,14 +428,14 @@ def do_serve(rpc: Rpc, args: Namespace) -> None:
     run_bot(
         rpc,
         accid,
-        args.pipe_path,
+        args.listen_socket,
         args.heartbeat,
         args.testmode,
     )
 
 
 # ---------------------------------------------------------------------------
-# run_bot — default implementation (no handlers, no pipe).
+# run_bot — default implementation (no handlers, no socket listener).
 # Override by assigning dcagent.bot.run_bot = your_function before main().
 # agent.py does this automatically when imported.
 # ---------------------------------------------------------------------------
@@ -444,7 +444,7 @@ def do_serve(rpc: Rpc, args: Namespace) -> None:
 def run_bot(
     rpc: Rpc,
     accid: int,
-    pipe_path: str = "",
+    listen_socket: str = "",
     heartbeat_interval: int = 60,
     testmode: bool = False,
 ) -> None:
@@ -519,10 +519,10 @@ def _build_parser() -> ArgumentParser:
 
     p = sub.add_parser("serve", help="run the bot")
     p.add_argument(
-        "--pipe-path",
+        "--listen-socket",
         metavar="PATH",
-        default=os.environ.get("DCAGENT_PIPE_PATH"),
-        help="Unix named pipe path for external commands (env: DCAGENT_PIPE_PATH)",
+        default=os.environ.get("DCAGENT_LISTEN_SOCKET"),
+        help="Unix domain socket path for external commands (env: DCAGENT_LISTEN_SOCKET)",
     )
     p.add_argument(
         "--heartbeat",
@@ -534,7 +534,7 @@ def _build_parser() -> ArgumentParser:
     p.add_argument(
         "--testmode",
         action="store_true",
-        help="enable test mode with dcmsg pipe command",
+        help="enable test mode with dcmsg socket command",
     )
 
     return parser

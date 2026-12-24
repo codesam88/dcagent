@@ -9,7 +9,7 @@ where accounts are free and nobody judges you for talking to bots.
 **Features:**
 - **Heartbeat** — bots can monitor each other over a dedicated channel
 - **Alerts** — send notifications to an admin or group chat
-- **Pipe relay** — local programs send messages via a Unix named pipe
+- **Socket relay** — local programs send messages via a Unix domain socket
 
 ## Command Reference
 
@@ -24,7 +24,7 @@ where accounts are free and nobody judges you for talking to bots.
 | Admin chat | `admin [INVITE]` | `/admin [INVITE]` ★ | Print or join given invite for admin control |
 | Alert chat | `alert [INVITE]` | `/alert [INVITE]` ★ | Print or join given invite for alert/notifications |
 | Heartbeat chat | `heartbeat [INVITE]` | `/heartbeat [INVITE]` ★ | Print or join given invite for heartbeat protocol |
-| Serve | `serve [opts]` | — | Start the agent (including pipe listener and heartbeat threads) |
+| Serve | `serve [opts]` | — | Start the agent (including socket listener and heartbeat threads) |
 
 ### Additional Chat Commands
 
@@ -35,10 +35,11 @@ where accounts are free and nobody judges you for talking to bots.
 
 ★ admin only
 
-### Pipe Commands
+### Socket Commands
 
-The pipe is a write-only interface for external processes (e.g. monitoring scripts) running on the same host.
+The Unix domain socket is a request/response interface for external processes (e.g. monitoring scripts) running on the same host.
 Commands are newline-delimited; each line starts with a command word followed by space-separated arguments.
+Each command returns a single `ok: ...` or `error: ...` response line; send `quit` to close the connection.
 
 | Command | Syntax | Description |
 |---|---|---|
@@ -56,8 +57,12 @@ Commands are newline-delimited; each line starts with a command word followed by
 ### 1. Install dependencies
 
 ```bash
-uv sync
+make setup-dev
 ```
+
+This installs `uv` if it is missing, then installs the project and all
+development dependencies (`ruff`, `pytest`, `pre-commit`, `shiv`, ...).
+If you already have `uv`, `uv sync` is equivalent.
 
 ### 2. Create a chatmail account for the agent
 
@@ -128,30 +133,33 @@ for the full protocol spec.
 
 ### 8. Send external commands
 
-The agent can accept commands from a Unix named pipe.
+The agent can accept commands from a Unix domain socket.
 
-Start the agent with `--pipe-path`:
+Start the agent with `--listen-socket` (or set `DCAGENT_LISTEN_SOCKET`):
 
 ```bash
-uv run dcagent serve --pipe-path /tmp/dcagent.pipe
+uv run dcagent serve --listen-socket /tmp/dcagent.sock
 ```
 
-Then send commands to the pipe:
+Then send commands to the socket with `nc -U`:
 
 ```bash
 # Send an alert
-echo "alert disk-usage-root disk 95% full" > /tmp/dcagent.pipe
+echo "alert disk-usage-root disk 95% full" | nc -U /tmp/dcagent.sock
 
 # Clear an alert (sends recovery message on first clear)
-echo "alert disk-usage-root" > /tmp/dcagent.pipe
+echo "alert disk-usage-root" | nc -U /tmp/dcagent.sock
 
 # Update status
-echo "status disk 95%" > /tmp/dcagent.pipe
+echo "status disk 95%" | nc -U /tmp/dcagent.sock
 
 # Send a message to admin chats (testmode only)
-uv run dcagent serve --pipe-path /tmp/dcagent.pipe --testmode
-# Then: echo "dcmsg Test message to admin" > /tmp/dcagent.pipe
+uv run dcagent serve --listen-socket /tmp/dcagent.sock --testmode
+# Then: echo "dcmsg Test message to admin" | nc -U /tmp/dcagent.sock
 ```
+
+Each command returns a single `ok: ...` or `error: ...` line. The agent creates
+parent directories for the socket path and removes a stale socket before binding.
 
 **Handling of Status Inputs**
 
@@ -178,7 +186,7 @@ individual sensor names as part of the category, thus supporting
 multiple/parallel alarm types.
 
 ```bash
-examples/actions/disk-space-alert > /run/dcagent/dcagent.pipe
+examples/actions/disk-space-alert | nc -U /run/dcagent/dcagent.sock
 ```
 
 ## Deployment
@@ -229,7 +237,7 @@ Key settings:
 | Variable | Default | Description |
 |---|---|---|
 | `DCAGENT_CONFIG_PATH` | `/etc/dcagent` | Root config directory containing `dcagent.conf`, `conf.d/`, `actions/`, and `cron/` |
-| `DCAGENT_PIPE_PATH` | `/run/dcagent/dcagent.pipe` | Unix named pipe path for external commands |
+| `DCAGENT_LISTEN_SOCKET` | `/run/dcagent/dcagent.sock` | Unix domain socket path for external commands |
 | `DCAGENT_HEARTBEAT` | `60` | Heartbeat broadcast interval (seconds) |
 | `DCAGENT_LOG_LEVEL` | `info` | Log level (`debug`, `info`, `warning`, `error`) |
 
@@ -257,22 +265,22 @@ echo "status my_key some value"
 ```
 
 Ready-made example scripts are in `examples/actions/`.
-They output alerts and status updates that can be fed to the pipe:
+They output alerts and status updates that can be sent to the socket:
 
 ```bash
-examples/actions/disk-space-alert > /run/dcagent/dcagent.pipe
+examples/actions/disk-space-alert | nc -U /run/dcagent/dcagent.sock
 ```
 
 ### Usage
 
-The unit runs as the `dcagent` user, restarts on failure, and listens on a Unix named pipe
+The unit runs as the `dcagent` user, restarts on failure, and listens on a Unix domain socket
 for external commands.
 
-Send alerts or status updates via the pipe:
+Send alerts or status updates via the socket:
 
 ```bash
-echo "alert Disk /data is 95% full" > /run/dcagent/dcagent.pipe
-echo "status 01_reboot [needs-reboot]" > /run/dcagent/dcagent.pipe
+echo "alert Disk /data is 95% full" | nc -U /run/dcagent/dcagent.sock
+echo "status 01_reboot [needs-reboot]" | nc -U /run/dcagent/dcagent.sock
 ```
 
 Check status and logs:
@@ -286,7 +294,7 @@ journalctl -u dcagent -f
 
 ## Components
 
-- **`src/dcagent/`** — package source: `agent.py` (runtime, pipe listener, chat handlers), `bot.py` (CLI, account lifecycle), `heartbeat.py` (heartbeat protocol)
+- **`src/dcagent/`** — package source: `agent.py` (runtime, socket listener, chat handlers), `bot.py` (CLI, account lifecycle), `heartbeat.py` (heartbeat protocol)
 - **`tests/`** — unit tests (pytest + mocks) and integration tests
 - **`docs/`** — protocol and feature documentation
 - **`examples/`** — monitoring scripts for alerts and status, plus systemd service setup
@@ -298,6 +306,7 @@ The most common commands are wrapped into makefile helpers:
 
 | Command      | Purpose |
 |--------------|---------|
+| `make setup-dev` | Install uv (if needed) and all project/dev dependencies |
 | `make run`   | Start the agent |
 | `make check` | Run linter, pytest, and pre-commit hooks |
 | `make test`  | Run all tests (check + integration tests) |

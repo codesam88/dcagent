@@ -30,8 +30,8 @@ AGENT_PID=$!
 wait_for_log "$AGENT_LOG" "Listening at" "$TIMEOUT"
 
 echo "==> Waiting for heartbeats to be exchanged ..."
-wait_for_log "$OWNER_LOG" "Heartbeat received from" 30
-wait_for_log "$AGENT_LOG" "Heartbeat received from" 30
+wait_for_log "$OWNER_LOG" "Tick received from" 30
+wait_for_log "$AGENT_LOG" "Tick received from" 30
 echo "OK: heartbeats exchanged"
 
 echo "==> Stopping OWNER ..."
@@ -39,7 +39,7 @@ kill "$OWNER_PID"
 OWNER_PID=""
 
 echo "==> Waiting for AGENT to detect OWNER offline and send alert (up to 30s) ..."
-wait_for_log "$AGENT_LOG" "node offline" 30
+wait_for_log "$AGENT_LOG" "Node offline" 30
 echo "OK: AGENT detected OWNER offline"
 wait_for_log "$AGENT_LOG" "Heartbeat alert to chat" 10
 echo "OK: AGENT sent alert to alert channel"
@@ -54,9 +54,9 @@ wait_for_log "$OWNER_LOG" "Node offline" 60
 echo "OK: OWNER received alert message in alert channel"
 
 echo "==> Waiting for AGENT to detect OWNER recovered ..."
-wait_for_log "$AGENT_LOG" "node recovered" 30
+wait_for_log "$AGENT_LOG" "Node recovered" 30
 echo "OK: AGENT detected OWNER recovered"
-wait_for_log "$AGENT_LOG" "Node recovered" 10
+wait_for_log "$AGENT_LOG" "Heartbeat alert to chat" 10
 echo "OK: AGENT sent recovery alert to alert channel"
 
 echo "==> Waiting for OWNER to receive the recovery alert in its alert channel ..."
