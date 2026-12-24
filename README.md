@@ -17,8 +17,8 @@ where accounts are free and nobody judges you for talking to bots.
 
 | Feature | CLI (bot.py) | Chat (agent.py) | Notes |
 |---|---|---|---|
-| Help | `-h` / `--help` | `/help` | |
-| Version | `-v` / `--version` | `/version` | |
+| Help | `-h` / `--help` | `/help` ★ | |
+| Version | `-v` / `--version` | `/version` ★ | |
 | Init account | `init ADDR [PASS]` | — | Register DC account |
 | Config | `config [KEY [VAL]]` | — | Get/set DC account config |
 | Admin chat | `admin [INVITE]` | `/admin [INVITE]` ★ | Print or join given invite for admin control |
@@ -29,11 +29,12 @@ where accounts are free and nobody judges you for talking to bots.
 ### Additional Chat Commands
 
 | Command | Syntax | Description |
-| Echo test  | — | `/ping MSG` | Echo MSG back on same chat |
-| List chats | — | `/chats` ★ | List managed chat IDs |
-| Leave chat | — | `/leave CHATID` ★ | Leave and unregister a chat |
+|---|---|---|
+| Ping | `/ping` ★ | Respond with pong |
+| List chats | `/chats` ★ | List managed chat IDs |
+| Leave chat | `/leave CHATID` ★ | Leave and unregister a chat |
 
-★ admin only
+★ admin only — all chat commands require membership in an admin chat.
 
 ### Socket Commands
 
@@ -112,9 +113,7 @@ chats are supported.
 uv run dcagent serve
 ```
 
-Send a message to the agent in your Delta Chat app — it will echo it right back!
-
-Once the bot is running, chat commands are available. See [Command Reference](#command-reference) for the full list.
+Once the bot is running, chat commands are available from an admin chat. See [Command Reference](#command-reference) for the full list.
 
 ### 6. Set up alert recipients (optional)
 
@@ -161,6 +160,12 @@ uv run dcagent serve --listen-socket /tmp/dcagent.sock --testmode
 Each command returns a single `ok: ...` or `error: ...` line. The agent creates
 parent directories for the socket path and removes a stale socket before binding.
 
+For safety, the socket is created with mode `0600` (owner-only access). On Linux,
+accepted connections are also checked via `SO_PEERCRED` and rejected unless the
+peer UID matches the bot's user or root. Concurrent connections are capped at
+16, lines are limited to 4096 bytes, and each connection may send at most 64
+commands.
+
 **Handling of Status Inputs**
 
 - `status` inputs are aggregated in a key-value dictionary
@@ -171,6 +176,7 @@ parent directories for the socket path and removes a stale socket before binding
 
 The `--testmode` flag enables the `dcmsg` command for sending messages to admin chats.
 This is useful for integration tests or manual testing of chat command handlers.
+Testmode must stay off in production; never pass `--testmode` to the systemd service.
 
 **Handling of Alert Inputs**
 
@@ -239,6 +245,7 @@ Key settings:
 | `DCAGENT_CONFIG_PATH` | `/etc/dcagent` | Root config directory containing `dcagent.conf`, `conf.d/`, `actions/`, and `cron/` |
 | `DCAGENT_LISTEN_SOCKET` | `/run/dcagent/dcagent.sock` | Unix domain socket path for external commands |
 | `DCAGENT_HEARTBEAT` | `60` | Heartbeat broadcast interval (seconds) |
+| `DCAGENT_DOWNLOAD_LIMIT` | `10240` | Maximum download size in bytes (`0` = unlimited); the bot only needs small text messages |
 | `DCAGENT_LOG_LEVEL` | `info` | Log level (`debug`, `info`, `warning`, `error`) |
 
 ### Action scripts
@@ -289,6 +296,25 @@ Check status and logs:
 systemctl status dcagent
 journalctl -u dcagent -f
 ```
+
+### Security hardening
+
+The provided systemd unit applies sandboxing: no new privileges, a strict
+read-only filesystem with writes limited to `/var/lib/dcagent` and
+`/run/dcagent`, a private `/tmp`, restricted address families and namespaces,
+a system call filter, an empty capability bounding set, and resource limits
+(`MemoryMax=512M`, `CPUQuota=50%`, `UMask=0077`).
+
+The bot enforces additional protections in userspace:
+
+- all chat commands are admin-only;
+- downloads are capped by `DCAGENT_DOWNLOAD_LIMIT` (default 10 KiB);
+- the Unix socket is owner-only (`0600`), verifies peer UID via `SO_PEERCRED`,
+  and bounds connections, line length, and commands per connection;
+- heartbeat sender addresses are derived from the authenticated Delta Chat
+  contact rather than the message payload, and tracked nodes are bounded.
+
+Keep `--testmode` disabled in production.
 
 ## Development
 
