@@ -1,0 +1,21 @@
+[Unit]
+Description=dcagent HTTP bridge (Home Assistant)
+BindsTo=dcagent.service
+After=dcagent.service
+PartOf=dcagent.service
+
+[Service]
+Type=simple
+User=dcagent
+EnvironmentFile=/etc/dcagent/dcagent-http-bridge.env
+ExecStart=/usr/local/bin/python3 /etc/dcagent/dcagent-http-bridge.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/run/dcagent
+
+[Install]
+WantedBy=multi-user.target

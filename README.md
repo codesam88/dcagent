@@ -196,6 +196,12 @@ multiple/parallel alarm types.
 examples/actions/disk-space-alert | nc -U /run/dcagent/dcagent.sock
 ```
 
+## Home Assistant
+
+See [examples/home-assistant/README.md](examples/home-assistant/README.md) for the
+optional `dcagent-http-bridge` loopback HTTP bridge (and an MQTT alternative)
+exposing alerts and status to dcagent.
+
 ## Deployment
 
 To run dcagent as a system service, use the provided `setup.sh` helper.
