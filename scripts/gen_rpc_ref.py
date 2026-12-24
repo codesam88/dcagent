@@ -220,7 +220,7 @@ def _render(spec: dict) -> str:
                     lines.append(f"| `{pname}` | `{ptype}` | {req} |")
                 lines.append("")
 
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines).rstrip("\n") + "\n"
 
 
 def main() -> None:
