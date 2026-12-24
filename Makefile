@@ -1,7 +1,12 @@
-.PHONY: setup-dev run test test-scripts test-online test-all lint format dist install uninstall docs tags clean help
+.PHONY: setup-dev run test test-scripts test-online test-all lint format dist deb install uninstall docs tags clean help
 
 ARCH := $(shell uname -m)
 DIST_PYZ := dist/dcagent-$(ARCH).pyz
+DEB_ARCH := $(shell echo "$(ARCH)" | sed -e 's/^x86_64$$/amd64/' -e 's/^aarch64$$/arm64/')
+VERSION := $(shell git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')
+ifeq ($(VERSION),)
+VERSION := 0.0.0
+endif
 
 # Help
 help:
@@ -14,6 +19,7 @@ help:
 	@echo "  test-online      - Run online integration tests (reset account using 'make clean')"
 	@echo "  test             - Run offline/static as well as online tests"
 	@echo "  dist             - Build release binary (dist/dcagent-<arch>.pyz)"
+	@echo "  deb              - Build Debian/Ubuntu package (dist/dcagent_<ver>_<arch>.deb)"
 	@echo "  install          - Install as a system service (builds dist if needed)"
 	@echo "  uninstall        - Remove a previously installed dcagent service"
 	@echo "  docs             - Regenerate docs/deltachat-rpc-api.md from installed binary"
@@ -78,6 +84,10 @@ dist:
 
 $(DIST_PYZ):
 	$(MAKE) dist
+
+# Build Debian/Ubuntu package from the release pyz
+deb: $(DIST_PYZ)
+	scripts/build-deb.sh $(DIST_PYZ) $(DEB_ARCH) $(VERSION)
 
 # Install as a system service
 install: $(DIST_PYZ)

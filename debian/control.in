@@ -1,0 +1,17 @@
+Package: dcagent
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: codesam <tedsamhain@gmail.com>
+Depends: python3 (>= 3.12)
+Recommends: systemd
+Section: net
+Priority: optional
+Homepage: https://github.com/codesam88/dcagent
+Description: Delta Chat monitoring bot
+ dcagent is a lightweight agent for monitoring Linux systems. It provides
+ out-of-band heartbeat and alerting for small or privately managed networks
+ over Delta Chat.
+ .
+ The package installs the dcagent bot, the dcagent-run-actions helper, a
+ systemd service and a default configuration. Configure an account with
+ "dcagent init" and then start the service with "systemctl start dcagent".

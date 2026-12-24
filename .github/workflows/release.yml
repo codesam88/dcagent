@@ -43,8 +43,10 @@ jobs:
         include:
           - os: ubuntu-latest
             arch: x86_64
+            deb_arch: amd64
           - os: ubuntu-24.04-arm
             arch: aarch64
+            deb_arch: arm64
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -56,14 +58,31 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
 
+      - name: Compute version
+        id: version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            version=$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')
+            echo "version=${version:-0.0.0}" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build dist
         run: make dist
+
+      - name: Build deb
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: scripts/build-deb.sh dist/dcagent-${{ matrix.arch }}.pyz ${{ matrix.deb_arch }} "$VERSION"
 
       - name: Upload dist artifact
         uses: actions/upload-artifact@v7
         with:
           name: dist-${{ matrix.arch }}
-          path: dist/*.pyz
+          path: |
+            dist/*.pyz
+            dist/*.deb
           if-no-files-found: error
 
   release:
@@ -82,6 +101,8 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v3
         with:
-          files: dist/release/*.pyz
+          files: |
+            dist/release/*.pyz
+            dist/release/*.deb
           generate_release_notes: true
           fail_on_unmatched_files: true

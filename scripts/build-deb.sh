@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Build a .deb from a dcagent .pyz release artifact.
+#
+# Usage: scripts/build-deb.sh <pyz> <deb-arch> <version>
+#   <pyz>      path to dist/dcagent-<uname -m>.pyz
+#   <deb-arch> Debian architecture (amd64, arm64)
+#   <version>  package version without leading "v" (e.g. 0.2.0)
+#
+# The result is written to dist/dcagent_<version>_<deb-arch>.deb.
+
+set -euo pipefail
+
+usage() {
+    echo "usage: $0 <pyz> <deb-arch> <version>" >&2
+    exit 2
+}
+
+[ $# -eq 3 ] || usage
+
+PYZ=$1
+DEB_ARCH=$2
+VERSION=$3
+
+SCRIPTDIR=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$SCRIPTDIR/.." && pwd)
+
+[ -f "$PYZ" ] || { echo "error: pyz not found: $PYZ" >&2; exit 1; }
+[ -f "$ROOT/debian/control.in" ] || { echo "error: debian/control.in not found" >&2; exit 1; }
+[ -f "$ROOT/scripts/dcagent-run-actions" ] || { echo "error: scripts/dcagent-run-actions not found" >&2; exit 1; }
+
+STAGE=$(mktemp -d)
+trap 'rm -rf "$STAGE"' EXIT
+
+mkdir -p "$STAGE/DEBIAN" \
+    "$STAGE/usr/bin" \
+    "$STAGE/usr/lib/systemd/system" \
+    "$STAGE/etc/dcagent" \
+    "$STAGE/usr/share/doc/dcagent"
+
+sed -e "s/@VERSION@/$VERSION/" -e "s/@ARCH@/$DEB_ARCH/" \
+    "$ROOT/debian/control.in" > "$STAGE/DEBIAN/control"
+cp "$ROOT/debian/conffiles" "$STAGE/DEBIAN/conffiles"
+for script in postinst prerm postrm; do
+    cp "$ROOT/debian/$script" "$STAGE/DEBIAN/$script"
+    chmod 755 "$STAGE/DEBIAN/$script"
+done
+
+cp "$PYZ" "$STAGE/usr/bin/dcagent"
+chmod 755 "$STAGE/usr/bin/dcagent"
+cp "$ROOT/scripts/dcagent-run-actions" "$STAGE/usr/bin/dcagent-run-actions"
+chmod 755 "$STAGE/usr/bin/dcagent-run-actions"
+cp "$ROOT/examples/systemd/dcagent.conf" "$STAGE/etc/dcagent/dcagent.conf"
+
+# The pyz is installed under /usr/bin by this package, not /usr/local/bin.
+sed 's|/usr/local/bin|/usr/bin|g' \
+    "$ROOT/examples/systemd/dcagent.service" > "$STAGE/usr/lib/systemd/system/dcagent.service"
+
+cp "$ROOT/debian/copyright" "$STAGE/usr/share/doc/dcagent/copyright"
+gzip -n -9 -c "$ROOT/debian/changelog" > "$STAGE/usr/share/doc/dcagent/changelog.Debian.gz"
+
+mkdir -p "$ROOT/dist"
+OUT="$ROOT/dist/dcagent_${VERSION}_${DEB_ARCH}.deb"
+dpkg-deb --build --root-owner-group "$STAGE" "$OUT"
+echo "Built $OUT"
