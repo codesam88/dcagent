@@ -1,4 +1,4 @@
-.PHONY: setup-dev run test test-scripts test-online test-all lint format dist deb deb-check workflow-lint install uninstall docs tags clean help
+.PHONY: setup-dev run test test-scripts test-online test-all lint format dist deb deb-check workflow-lint install uninstall man docs tags clean help
 
 ARCH := $(shell uname -m)
 DIST_PYZ := dist/dcagent-$(ARCH).pyz
@@ -29,6 +29,7 @@ help:
 	@echo "  workflow-lint    - Lint GitHub Actions workflows (actionlint + zizmor)"
 	@echo "  install          - Install as a system service (builds dist if needed)"
 	@echo "  uninstall        - Remove a previously installed dcagent service"
+	@echo "  man              - Regenerate man/dcagent.1 from the CLI parser"
 	@echo "  docs             - Regenerate docs/deltachat-rpc-api.md from installed binary"
 	@echo "  tags             - Generate ctags for src/ (ctags)"
 	@echo "  clean            - Clean build artifacts"
@@ -116,6 +117,18 @@ install: $(DIST_PYZ)
 uninstall:
 	@echo "Uninstall systemd service. Needs sudo. Will ask to confirm."
 	sudo examples/systemd/setup.sh --uninstall
+
+# Regenerate the man page from the CLI parser
+man:
+	uv run --with argparse-manpage argparse-manpage \
+		--module dcagent.bot --function _build_parser \
+		--project-name dcagent --prog dcagent \
+		--version $(VERSION) \
+		--description "Delta Chat monitoring bot" \
+		--author "codesam" --url "https://github.com/codesam88/dcagent" \
+		--format pretty --manual-title "User Commands" \
+		--include man/dcagent.1.inc \
+		--output man/dcagent.1
 
 # Regenerate API reference docs
 docs:

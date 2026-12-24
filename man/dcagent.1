@@ -1,0 +1,138 @@
+.TH DCAGENT "1" "2026\-12\-25" "dcagent 0.1.6" "User Commands"
+.SH NAME
+dcagent \- Delta Chat monitoring bot
+.SH SYNOPSIS
+.B dcagent
+[-h] [-v] [--account-db PATH] [--log-file PATH] [--log-level LEVEL] {init,config,admin,alert,heartbeat,serve} ...
+.SH DESCRIPTION
+Delta Chat monitoring bot: heartbeat, alerts, and a local command socket.
+
+.SH OPTIONS
+.TP
+\fB\-v\fR, \fB\-\-version\fR
+show program's version number and exit
+
+.TP
+\fB\-\-account\-db\fR \fI\,PATH\/\fR, \fB\-c\fR \fI\,PATH\/\fR
+account database folder (default: /home/sschulz/.config/dcagent, env: DCAGENT_ACCOUNT_DB)
+
+.TP
+\fB\-\-log\-file\fR \fI\,PATH\/\fR, \fB\-l\fR \fI\,PATH\/\fR
+also write logs to this file (env: DCAGENT_LOG_FILE)
+
+.TP
+\fB\-\-log\-level\fR \fI\,LEVEL\/\fR
+log level (default: info, env: DCAGENT_LOG_LEVEL)
+
+.SH
+SUBCOMMANDS
+.TP
+\fBdcagent\fR \fI\,init\/\fR
+configure a new account
+.TP
+\fBdcagent\fR \fI\,config\/\fR
+get or set account attributes
+.TP
+\fBdcagent\fR \fI\,admin\/\fR
+print admin\-group invite link, or join one via SecureJoin
+.TP
+\fBdcagent\fR \fI\,alert\/\fR
+print alert\-chat invite link, or join one via SecureJoin
+.TP
+\fBdcagent\fR \fI\,heartbeat\/\fR
+print heartbeat\-chat invite link, or join one via SecureJoin
+.TP
+\fBdcagent\fR \fI\,serve\/\fR
+run the bot
+
+.SH COMMAND \fI\,'dcagent init'\/\fR
+usage: dcagent init [\-h] [\-\-force] addr [password]
+
+.TP
+\fBaddr\fR
+email address or DCACCOUNT URI (e.g. DCACCOUNT:https://nine.testrun.org/new)
+
+.TP
+\fBpassword\fR
+password (not needed for DCACCOUNT URIs)
+
+.SH OPTIONS \fI\,'dcagent init'\/\fR
+.TP
+\fB\-\-force\fR, \fB\-f\fR
+force init even if an account already exists
+
+.SH COMMAND \fI\,'dcagent config'\/\fR
+usage: dcagent config [\-h] [key] [value]
+
+.TP
+\fBkey\fR
+config key
+
+.TP
+\fBvalue\fR
+value to set
+
+.SH COMMAND \fI\,'dcagent admin'\/\fR
+usage: dcagent admin [\-h] [INVITE]
+
+.TP
+\fBINVITE\fR
+if given, join this admin channel via SecureJoin
+
+.SH COMMAND \fI\,'dcagent alert'\/\fR
+usage: dcagent alert [\-h] [INVITE]
+
+.TP
+\fBINVITE\fR
+if given, join this alert chat via SecureJoin
+
+.SH COMMAND \fI\,'dcagent heartbeat'\/\fR
+usage: dcagent heartbeat [\-h] [INVITE]
+
+.TP
+\fBINVITE\fR
+if given, join this heartbeat chat via SecureJoin
+
+.SH COMMAND \fI\,'dcagent serve'\/\fR
+usage: dcagent serve [\-h] [\-\-listen\-socket PATH] [\-\-heartbeat SECONDS]
+                     [\-\-download\-limit BYTES] [\-\-testmode]
+
+.SH OPTIONS \fI\,'dcagent serve'\/\fR
+.TP
+\fB\-\-listen\-socket\fR \fI\,PATH\/\fR
+Unix domain socket path for external commands (env: DCAGENT_LISTEN_SOCKET)
+
+.TP
+\fB\-\-heartbeat\fR \fI\,SECONDS\/\fR
+heartbeat interval in seconds (default: 60, env: DCAGENT_HEARTBEAT)
+
+.TP
+\fB\-\-download\-limit\fR \fI\,BYTES\/\fR
+maximum download size in bytes, 0 = unlimited (default: 10240, env: DCAGENT_DOWNLOAD_LIMIT)
+
+.TP
+\fB\-\-testmode\fR
+enable test mode with dcmsg socket command
+.SH EXAMPLES
+.TP
+Initialize an account:
+.B dcagent init DCACCOUNT:https://nine.testrun.org/new
+.TP
+Configure the bot:
+.B dcagent config displayname "My Agent"
+.TP
+Run the agent with a socket:
+.B dcagent serve \-\-listen\-socket /run/dcagent/dcagent.sock
+.TP
+Send an alert from a script:
+.B echo "alert disk\-usage\-root disk 95% full" | nc \-U /run/dcagent/dcagent.sock
+
+.SH AUTHOR
+.nf
+codesam
+.fi
+
+.SH DISTRIBUTION
+The latest version of dcagent may be downloaded from
+.UR https://github.com/codesam88/dcagent
+.UE

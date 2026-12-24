@@ -42,7 +42,8 @@ mkdir -p "$STAGE/DEBIAN" \
     "$STAGE/usr/bin" \
     "$STAGE/usr/lib/systemd/system" \
     "$STAGE/etc/dcagent" \
-    "$STAGE/usr/share/doc/dcagent"
+    "$STAGE/usr/share/doc/dcagent" \
+    "$STAGE/usr/share/man/man1"
 
 sed -e "s/@VERSION@/$DEB_VERSION/" -e "s/@ARCH@/$DEB_ARCH/" \
     "$ROOT/debian/control.in" > "$STAGE/DEBIAN/control"
@@ -65,6 +66,18 @@ sed 's|/usr/local/bin|/usr/bin|g' \
 cp "$ROOT/debian/copyright" "$STAGE/usr/share/doc/dcagent/copyright"
 gzip -n -9 -c "$ROOT/debian/changelog" > "$STAGE/usr/share/doc/dcagent/changelog.Debian.gz"
 gzip -n -9 -c "$ROOT/CHANGELOG.md" > "$STAGE/usr/share/doc/dcagent/changelog.gz"
+
+# Generate the man page from the CLI parser.
+uv run --quiet --with argparse-manpage argparse-manpage \
+    --module dcagent.bot --function _build_parser \
+    --project-name dcagent --prog dcagent \
+    --version "$VERSION" \
+    --description "Delta Chat monitoring bot" \
+    --author "codesam" --url "https://github.com/codesam88/dcagent" \
+    --format pretty --manual-title "User Commands" \
+    --include "$ROOT/man/dcagent.1.inc" \
+    --output "$STAGE/usr/share/man/man1/dcagent.1"
+gzip -n -9 "$STAGE/usr/share/man/man1/dcagent.1"
 
 mkdir -p "$ROOT/dist"
 OUT="$ROOT/dist/dcagent_${DEB_VERSION}_${DEB_ARCH}.deb"

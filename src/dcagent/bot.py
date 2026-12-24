@@ -509,7 +509,7 @@ def run_bot(
 def _build_parser() -> ArgumentParser:
     parser = ArgumentParser(
         APP_NAME,
-        description=__doc__,
+        description="Delta Chat monitoring bot: heartbeat, alerts, and a local command socket.",
         formatter_class=lambda prog: __import__("argparse").RawDescriptionHelpFormatter(prog),
     )
 
