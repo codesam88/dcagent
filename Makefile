@@ -1,4 +1,4 @@
-.PHONY: setup-dev run test test-scripts test-online test-all lint format dist deb install uninstall docs tags clean help
+.PHONY: setup-dev run test test-scripts test-online test-all lint format dist deb deb-check workflow-lint install uninstall docs tags clean help
 
 ARCH := $(shell uname -m)
 DIST_PYZ := dist/dcagent-$(ARCH).pyz
@@ -7,6 +7,11 @@ VERSION := $(shell git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')
 ifeq ($(VERSION),)
 VERSION := 0.0.0
 endif
+
+ACTIONLINT_VERSION := 1.7.12
+ACTIONLINT_ARCH := $(shell echo "$(ARCH)" | sed -e 's/^x86_64$$/amd64/' -e 's/^aarch64$$/arm64/')
+ACTIONLINT_BIN := build/actionlint
+ZIZMOR_VERSION := 1.33.1
 
 # Help
 help:
@@ -20,6 +25,8 @@ help:
 	@echo "  test             - Run offline/static as well as online tests"
 	@echo "  dist             - Build release binary (dist/dcagent-<arch>.pyz)"
 	@echo "  deb              - Build Debian/Ubuntu package (dist/dcagent_<ver>_<arch>.deb)"
+	@echo "  deb-check        - Build and validate the deb (lintian + clean-container install)"
+	@echo "  workflow-lint    - Lint GitHub Actions workflows (actionlint + zizmor)"
 	@echo "  install          - Install as a system service (builds dist if needed)"
 	@echo "  uninstall        - Remove a previously installed dcagent service"
 	@echo "  docs             - Regenerate docs/deltachat-rpc-api.md from installed binary"
@@ -49,9 +56,10 @@ test-scripts:
 	bash -n examples/systemd/setup.sh
 	python3 scripts/check-alert-script examples/actions
 
-# Run unit tests and linters
+# Run offline checks: Python lint/format, unit tests, file hygiene
 check: test-scripts
-	uv run ruff check --fix
+	uv run ruff check
+	uv run ruff format --check
 	uv run pytest
 	uv run pre-commit run --all-files
 
@@ -63,8 +71,9 @@ test-online:
 # Run all tests
 test: check test-online
 
-# Auto-format code
+# Auto-fix lint and format code
 format:
+	uv run ruff check --fix
 	uv run ruff format
 
 # Build release binary for the current architecture, using the dependency
@@ -89,6 +98,15 @@ $(DIST_PYZ):
 deb: $(DIST_PYZ)
 	scripts/build-deb.sh $(DIST_PYZ) $(DEB_ARCH) $(VERSION)
 
+# Build and validate the deb: lintian + install in clean containers
+deb-check: deb
+	command -v lintian >/dev/null 2>&1 || { sudo apt-get update && sudo apt-get install -y lintian; }
+	lintian dist/*.deb
+	for image in debian:trixie ubuntu:24.04; do \
+		echo "== $$image =="; \
+		docker run --rm -v "$$PWD/dist:/dist" "$$image" bash -c "apt-get update && apt-get install -y /dist/*.deb && dcagent --version"; \
+	done
+
 # Install as a system service
 install: $(DIST_PYZ)
 	@echo "Install as systemd service. Needs sudo. Will ask to confirm."
@@ -107,6 +125,18 @@ docs:
 tags:
 	ctags -R src/ tests/
 
+$(ACTIONLINT_BIN):
+	mkdir -p build
+	curl -fsSL -o build/actionlint.tar.gz \
+		"https://github.com/rhysd/actionlint/releases/download/v$(ACTIONLINT_VERSION)/actionlint_$(ACTIONLINT_VERSION)_linux_$(ACTIONLINT_ARCH).tar.gz"
+	tar -xzf build/actionlint.tar.gz -C build actionlint
+	rm -f build/actionlint.tar.gz
+
+# Lint GitHub Actions workflows (actionlint + zizmor)
+workflow-lint: $(ACTIONLINT_BIN)
+	$(ACTIONLINT_BIN) -color
+	uvx --from zizmor==$(ZIZMOR_VERSION) zizmor --min-severity low .github/workflows
+
 # Clean build artifacts
 clean:
 	rm -rf .ruff_cache/
@@ -115,3 +145,4 @@ clean:
 	find . -name "*.pyc" -delete 2>/dev/null || true
 	rm -rf tests/integration/out/
 	rm -rf dist/
+	rm -rf build/

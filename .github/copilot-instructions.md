@@ -4,9 +4,12 @@
 
 ```bash
 make setup-dev         # Install uv (if needed) and all project/dev dependencies
-make test              # Full test suite: ruff lint + pytest + pre-commit + online tests
-make check             # Offline only: ruff lint + pytest + pre-commit hooks
-make format            # Auto-format with ruff
+make test              # Full test suite: offline checks + online integration tests
+make check             # Offline checks: ruff, pytest, pre-commit file hygiene
+make workflow-lint     # Lint GitHub Actions workflows (actionlint + zizmor)
+make format            # Auto-fix ruff lint and format
+make deb               # Build the .deb package
+make deb-check         # Build and validate the .deb (lintian + clean-container install)
 make run               # Start the agent (uv run dcagent serve)
 make clean             # Remove build artifacts
 
