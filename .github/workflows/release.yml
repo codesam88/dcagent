@@ -3,6 +3,8 @@ name: release
 on:
   push:
     tags: ['v*']
+    branches: ['test/**']
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -65,6 +67,7 @@ jobs:
           if-no-files-found: error
 
   release:
+    if: github.ref_type == 'tag'
     needs: build
     runs-on: ubuntu-latest
 
