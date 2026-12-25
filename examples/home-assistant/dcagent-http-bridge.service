@@ -7,7 +7,7 @@ PartOf=dcagent.service
 [Service]
 Type=simple
 User=dcagent
-EnvironmentFile=-/etc/dcagent/dcagent-http-bridge.env
+EnvironmentFile=-/etc/dcagent/dcagent-http-bridge.conf
 ExecStart=/usr/bin/dcagent-http-bridge
 Restart=on-failure
 RestartSec=5

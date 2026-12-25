@@ -6,7 +6,7 @@ socket. The bridge runs on the same host as dcagent and listens on 127.0.0.1.
 ## Setup
 
 The dcagent package installs `dcagent-http-bridge` and `dcagent-send` under
-`/usr/bin`, a default `/etc/dcagent/dcagent-http-bridge.env`, and a systemd
+`/usr/bin`, a default `/etc/dcagent/dcagent-http-bridge.conf`, and a systemd
 unit. On install it also generates a bearer token at
 `/etc/dcagent/dcagent-http-bridge.token` (mode 0600, owner `dcagent`).
 
@@ -98,7 +98,7 @@ category (alerts) or per key (status) every 5 seconds.
 ## Security notes
 
 - Bridge binds to 127.0.0.1 only; never expose to LAN.
-- Token file must be mode 0600; so must `/etc/dcagent/dcagent-http-bridge.env` if it
+- Token file must be mode 0600; so must `/etc/dcagent/dcagent-http-bridge.conf` if it
   contains a token. Do not pass `--token` on the command line (visible in `ps`).
 - The dcagent socket is `0660`, owned by `dcagent:dcagent`. dcagent's
   `SO_PEERCRED` check allows the owner, root, and members of the `dcagent`

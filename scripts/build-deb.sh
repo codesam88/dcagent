@@ -76,8 +76,8 @@ cp "$ROOT/examples/home-assistant/dcagent-http-bridge.py" "$STAGE/usr/bin/dcagen
 chmod 755 "$STAGE/usr/bin/dcagent-http-bridge"
 cp "$ROOT/examples/home-assistant/dcagent-send" "$STAGE/usr/bin/dcagent-send"
 chmod 755 "$STAGE/usr/bin/dcagent-send"
-cp "$ROOT/examples/home-assistant/dcagent-http-bridge.env" "$STAGE/etc/dcagent/dcagent-http-bridge.env"
-chmod 600 "$STAGE/etc/dcagent/dcagent-http-bridge.env"
+cp "$ROOT/examples/home-assistant/dcagent-http-bridge.conf" "$STAGE/etc/dcagent/dcagent-http-bridge.conf"
+chmod 600 "$STAGE/etc/dcagent/dcagent-http-bridge.conf"
 cp "$ROOT/examples/home-assistant/dcagent-http-bridge.service" \
     "$STAGE/usr/lib/systemd/system/dcagent-http-bridge.service"
 
