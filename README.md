@@ -225,14 +225,15 @@ multiple/parallel alarm types.
 examples/actions/disk-space-alert | nc -U /run/dcagent/dcagent.sock
 ```
 
-## Home Assistant
+## HTTP bridge
 
-The package installs the optional `dcagent-http-bridge` loopback HTTP bridge and
-the `dcagent-send` helper. See
-[examples/home-assistant/README.md](examples/home-assistant/README.md) for setup
-(and an MQTT alternative).
-exposing alerts and status to dcagent. That README includes setup, usage
-examples, an HTTP API reference, and the bridge CLI/configuration reference.
+`dcagent-http-bridge` is a loopback HTTP/REST bridge to dcagent's Unix socket,
+installed by the package for local applications that expect an HTTP interface.
+
+The `examples/home-assistant/` directory contains an experimental Home Assistant
+example (REST commands and automations; not yet validated end-to-end). See
+[examples/home-assistant/README.md](examples/home-assistant/README.md) for setup,
+usage, the HTTP API reference, and the bridge CLI/configuration reference.
 
 ## Deployment
 

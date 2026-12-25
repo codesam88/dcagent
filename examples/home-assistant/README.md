@@ -1,7 +1,12 @@
-# Home Assistant integration
+# Home Assistant HTTP bridge
 
-Loopback-only HTTP bridge between Home Assistant and dcagent's Unix domain
-socket. The bridge runs on the same host as dcagent and listens on 127.0.0.1.
+`dcagent-http-bridge` is a loopback HTTP/REST bridge to dcagent's Unix domain
+socket. It runs on the same host as dcagent and listens on 127.0.0.1 by
+default, so any local application can send `alert`/`status` commands over HTTP.
+
+The dcagent package installs the bridge. This directory also contains an
+example Home Assistant integration (`rest_command.yaml`, `automations.yaml`,
+`secrets.yaml.example`).
 
 ## Setup
 
@@ -12,20 +17,15 @@ generates a bearer token at
 
 1. Ensure the dcagent service runs and creates its socket (default
    `/run/dcagent/dcagent.sock`).
-2. Read the generated token and add it to Home Assistant as a secret:
-   `sudo cat /etc/dcagent/dcagent-http-bridge.token`
-3. Enable and start the bridge:
+2. Enable and start the bridge:
    `sudo systemctl enable --now dcagent-http-bridge.service`
    The unit binds to `dcagent.service` and runs as the `dcagent` user.
-4. Add `rest_command.yaml` to HA configuration and automations from
-   `automations.yaml`. `rest_command.yaml` loads the Authorization header from
-   `secrets.yaml` via `!secret dcagent_auth_header` (see `secrets.yaml.example`);
-   it must hold the same token as the bridge.
+3. Read the token if you want to call the bridge directly:
+   `sudo cat /etc/dcagent/dcagent-http-bridge.token`
 
-When running from a source checkout instead of the package, copy
-`dcagent-http-bridge.py` somewhere on `PATH` (or run it directly), create the
-token yourself (`openssl rand -hex 32 > /etc/dcagent/dcagent-http-bridge.token`,
-`chmod 600`), and point the unit's `ExecStart` at your copy.
+When running from a source checkout instead of the package, run
+`dcagent-http-bridge.py` directly and generate a token yourself
+(`openssl rand -hex 32 > /etc/dcagent/dcagent-http-bridge.token`, `chmod 600`).
 
 ## Usage
 
@@ -41,7 +41,7 @@ Send an alert:
 curl -sS -X POST http://127.0.0.1:8099/alert \
   -H "Authorization: Bearer $DCAGENT_HTTP_BRIDGE_TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"category":"ha-leak-kitchen","message":"water"}'
+  -d '{"category":"leak-kitchen","message":"water"}'
 ```
 
 Send a status value:
@@ -56,12 +56,19 @@ curl -sS -X POST http://127.0.0.1:8099/status \
 Or talk to the socket directly (no HTTP/token) with netcat:
 
 ```bash
-echo 'alert ha-leak-kitchen water' | nc -U /run/dcagent/dcagent.sock
+echo 'alert leak-kitchen water' | nc -U /run/dcagent/dcagent.sock
 echo 'status 40_ha ok' | nc -U /run/dcagent/dcagent.sock
 ```
 
-The example `dcagent-send` helper in `examples/home-assistant/` wraps the same
-socket write with input sanitization; copy it to `PATH` if you prefer a command.
+## Home Assistant Integration
+
+Refer to `rest_command.yaml`, `automations.yaml` and `secrets.yaml.example` in
+this directory for how to call the bridge from Home Assistant.
+
+Add `rest_command.yaml` to your HA configuration and the automations from
+`automations.yaml`. `rest_command.yaml` loads the Authorization header from
+`secrets.yaml` via `!secret dcagent_auth_header` (see `secrets.yaml.example`);
+it must hold the same token as the bridge.
 
 ## HTTP API
 
@@ -101,8 +108,9 @@ category (alerts) or per key (status) every 5 seconds.
 ## Security notes
 
 - Bridge binds to 127.0.0.1 only; never expose to LAN.
-- Token file must be mode 0600; so must `/etc/dcagent/dcagent-http-bridge.conf` if it
-  contains a token. Do not pass `--token` on the command line (visible in `ps`).
+- Token file must be mode 0600; so must `/etc/dcagent/dcagent-http-bridge.conf`
+  if it contains a token. Do not pass `--token` on the command line (visible in
+  `ps`).
 - The dcagent socket is `0660`, owned by `dcagent:dcagent`. dcagent's
   `SO_PEERCRED` check allows the owner, root, and members of the `dcagent`
   group (primary or supplementary). External action scripts can therefore run
@@ -117,17 +125,5 @@ category (alerts) or per key (status) every 5 seconds.
 
 ## Category conventions
 
-Use `ha-<domain>-<object>` for alerts, e.g. `ha-leak-kitchen`, `ha-smoke-living`.
-Clear alerts by sending empty message (recovery path).
-
-## Status example
-
-Low-churn key example: `status 40_ha <value>`.
-
-## MQTT alternative
-
-See `mqtt-alternative.yaml` for publishing via MQTT to a subscriber that writes
-to the dcagent socket. It can pipe directly to `nc -U`, or use the example
-`dcagent-send` helper from `examples/home-assistant/`. The socket path comes from
-`DCAGENT_LISTEN_SOCKET` (default `/run/dcagent/dcagent.sock`) and netcat must
-support Unix sockets (`nc -U`).
+Prefix categories to group related alerts, e.g. `leak-kitchen`,
+`smoke-living`. Clear alerts by sending an empty message (recovery path).

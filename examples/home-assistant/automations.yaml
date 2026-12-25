@@ -1,5 +1,5 @@
-# Example Home Assistant automations using dcagent bridge.
-# Adjust entity IDs to your installation.
+# Example Home Assistant automations for the dcagent HTTP bridge.
+# Experimental: not yet validated end-to-end. Adjust entity IDs to your setup.
 
 - alias: "dcagent leak alert"
   trigger:

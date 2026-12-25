@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""dcagent HTTP bridge (loopback) — Home Assistant example.
+"""dcagent HTTP to Unix socket bridge
 
-Installed by the dcagent package at /usr/bin/dcagent-http-bridge (also kept
-here as an example). Listens on 127.0.0.1 only. Translates HA REST/MQTT
-triggers into single-line commands sent to the dcagent Unix domain socket.
+Use this if your monitoring application expects an HTTP / REST interface
+instead of talking to the dcagent Unix socket directly.
+
+Listens on 127.0.0.1 by default and translates HTTP requests into single-line
+commands sent to the dcagent Unix domain socket.
 
 Environment:
-  DCAGENT_HTTP_BRIDGE_TOKEN_FILE   Path to file containing the bearer token (preferred; mode 0600)
-  DCAGENT_HTTP_BRIDGE_TOKEN        Bearer token inline (avoid --token: visible in ps)
+  DCAGENT_HTTP_BRIDGE_TOKEN_FILE   File containing the bearer token (preferred; mode 0600)
+  DCAGENT_HTTP_BRIDGE_TOKEN        Bearer token inline (avoid - visible in ps)
   DCAGENT_HTTP_BRIDGE_PORT         Listen port (default 8099)
-  DCAGENT_HTTP_BRIDGE_HOST         Listen host (default 127.0.0.1; do NOT change to 0.0.0.0)
-  DCAGENT_LISTEN_SOCKET  dcagent Unix socket path (default /run/dcagent/dcagent.sock)
+  DCAGENT_HTTP_BRIDGE_HOST         Listen host (default 127.0.0.1)
+  DCAGENT_LISTEN_SOCKET            dcagent Unix socket (default /run/dcagent/dcagent.sock)
 """
 
 import argparse
