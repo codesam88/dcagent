@@ -1,13 +1,13 @@
 # Example Home Assistant REST commands for the dcagent HTTP bridge (loopback).
 # Experimental: not yet validated end-to-end.
 # Requires in secrets.yaml (see secrets.yaml.example):
-#   dcagent_auth_header: "Bearer <same token as the bridge>"
+#   dcagent_token: "Bearer <same token as the bridge>"
 rest_command:
   dcagent_alert:
     url: "http://127.0.0.1:8099/alert"
     method: POST
     headers:
-      Authorization: !secret dcagent_auth_header
+      Authorization: !secret dcagent_token
       Content-Type: "application/json"
     payload: '{"category": "{{ category }}", "message": "{{ message }}"}'
 
@@ -15,6 +15,6 @@ rest_command:
     url: "http://127.0.0.1:8099/status"
     method: POST
     headers:
-      Authorization: !secret dcagent_auth_header
+      Authorization: !secret dcagent_token
       Content-Type: "application/json"
     payload: '{"key": "{{ key }}", "value": "{{ value }}"}'

@@ -1,0 +1,29 @@
+# Home Assistant RESTful notify configuration for the dcagent HTTP bridge.
+#
+# Add to configuration.yaml (or an included file). Create the matching secret
+# in secrets.yaml:
+#   dcagent_token: "Bearer <bridge token>"
+#
+# One notifier per action: /alert uses a fixed category, /status a fixed key.
+notify:
+  - name: dcagent_alert
+    platform: rest
+    resource: http://127.0.0.1:8099/alert
+    method: POST_JSON
+    headers:
+      Authorization: !secret dcagent_token
+      Content-Type: application/json
+    message_param_name: message
+    data:
+      category: ha-alert
+
+  - name: dcagent_status
+    platform: rest
+    resource: http://127.0.0.1:8099/status
+    method: POST_JSON
+    headers:
+      Authorization: !secret dcagent_token
+      Content-Type: application/json
+    message_param_name: value
+    data:
+      key: 40_ha
