@@ -66,8 +66,8 @@ Each command returns a single `ok: ...` or `error: ...` response line; send `qui
 
 ### Sending from scripts
 
-`dcagent-send` (shipped in `examples/home-assistant/`, install it on `PATH`)
-sanitizes and sends a single command:
+`dcagent-send` (example in `examples/home-assistant/`; not installed by the
+package) sanitizes and sends a single command:
 
 ```bash
 dcagent-send alert <category> [message]

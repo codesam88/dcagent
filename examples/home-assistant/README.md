@@ -5,9 +5,9 @@ socket. The bridge runs on the same host as dcagent and listens on 127.0.0.1.
 
 ## Setup
 
-The dcagent package installs `dcagent-http-bridge` and `dcagent-send` under
-`/usr/bin`, a default `/etc/dcagent/dcagent-http-bridge.conf`, and a systemd
-unit. On install it also generates a bearer token at
+The dcagent package installs `dcagent-http-bridge` under `/usr/bin`, a default
+`/etc/dcagent/dcagent-http-bridge.conf`, and a systemd unit. On install it also
+generates a bearer token at
 `/etc/dcagent/dcagent-http-bridge.token` (mode 0600, owner `dcagent`).
 
 1. Ensure the dcagent service runs and creates its socket (default
@@ -53,12 +53,15 @@ curl -sS -X POST http://127.0.0.1:8099/status \
   -d '{"key":"40_ha","value":"ok"}'
 ```
 
-Or use the `dcagent-send` helper (socket path only, no HTTP/token):
+Or talk to the socket directly (no HTTP/token) with netcat:
 
 ```bash
-dcagent-send alert ha-leak-kitchen "water"
-dcagent-send status 40_ha ok
+echo 'alert ha-leak-kitchen water' | nc -U /run/dcagent/dcagent.sock
+echo 'status 40_ha ok' | nc -U /run/dcagent/dcagent.sock
 ```
+
+The example `dcagent-send` helper in `examples/home-assistant/` wraps the same
+socket write with input sanitization; copy it to `PATH` if you prefer a command.
 
 ## HTTP API
 
@@ -123,7 +126,8 @@ Low-churn key example: `status 40_ha <value>`.
 
 ## MQTT alternative
 
-See `mqtt-alternative.yaml` for publishing via MQTT to a subscriber that runs
-`dcagent-send` (installed at `/usr/bin/dcagent-send`). The helper reads
-`DCAGENT_LISTEN_SOCKET` (default `/run/dcagent/dcagent.sock`) and requires
-netcat with Unix socket support (`nc -U`).
+See `mqtt-alternative.yaml` for publishing via MQTT to a subscriber that writes
+to the dcagent socket. It can pipe directly to `nc -U`, or use the example
+`dcagent-send` helper from `examples/home-assistant/`. The socket path comes from
+`DCAGENT_LISTEN_SOCKET` (default `/run/dcagent/dcagent.sock`) and netcat must
+support Unix sockets (`nc -U`).
