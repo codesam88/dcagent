@@ -1,6 +1,7 @@
-dcagent (0.2.0-1) UNRELEASED; urgency=medium
+dcagent (0.2.0~pre1-1) UNRELEASED; urgency=medium
 
-  * Initial Debian package (pre-release).
+  * Pre-release of 0.2.0.
   * Install dcagent under /usr/bin and enable the systemd service.
+  * Ship the dcagent(1) man page.
 
- -- codesam <tedsamhain@gmail.com>  Fri, 24 Dec 2026 00:00:00 +0000
+ -- codesam <tedsamhain@gmail.com>  Fri, 25 Dec 2026 00:00:00 +0000

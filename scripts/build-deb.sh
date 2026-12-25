@@ -21,11 +21,15 @@ PYZ=$1
 DEB_ARCH=$2
 VERSION=$3
 
-# Debian package versions carry a revision (e.g. 0.2.0-1).
-DEB_VERSION="$VERSION"
-case "$DEB_VERSION" in
-    *-*) ;;
-    *) DEB_VERSION="${DEB_VERSION}-1" ;;
+# Debian package versions carry a revision (e.g. 0.2.0-1). Pre-release
+# suffixes use "~" so they sort before the release (e.g. 0.2.0~pre1-1).
+case "$VERSION" in
+    *-*)
+        DEB_VERSION="${VERSION%%-*}~${VERSION#*-}-1"
+        ;;
+    *)
+        DEB_VERSION="${VERSION}-1"
+        ;;
 esac
 
 SCRIPTDIR=$(cd "$(dirname "$0")" && pwd)
