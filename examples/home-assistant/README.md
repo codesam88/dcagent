@@ -5,23 +5,27 @@ socket. The bridge runs on the same host as dcagent and listens on 127.0.0.1.
 
 ## Setup
 
+The dcagent package installs `dcagent-http-bridge` and `dcagent-send` under
+`/usr/bin`, a default `/etc/dcagent/dcagent-http-bridge.env`, and a systemd
+unit. On install it also generates a bearer token at
+`/etc/dcagent/dcagent-http-bridge.token` (mode 0600, owner `dcagent`).
+
 1. Ensure the dcagent service runs and creates its socket (default
    `/run/dcagent/dcagent.sock`).
-2. Copy `dcagent-http-bridge.py` to `/etc/dcagent/dcagent-http-bridge.py` (or any path).
-3. Provision the token — prefer a token file over an inline token, and never
-   pass `--token` on the command line (it is visible in `ps`):
-   `openssl rand -hex 32 > /etc/dcagent/dcagent-http-bridge.token`
-   `chmod 600 /etc/dcagent/dcagent-http-bridge.token`
-   Set `DCAGENT_HTTP_BRIDGE_TOKEN_FILE=/etc/dcagent/dcagent-http-bridge.token` in
-   `/etc/dcagent/dcagent-http-bridge.env` (`chmod 600 /etc/dcagent/dcagent-http-bridge.env`) or
-   pass `--token-file /etc/dcagent/dcagent-http-bridge.token`.
-4. Install systemd unit `dcagent-http-bridge.service` (BindsTo=dcagent.service).
-   It runs as the `dcagent` user by default; you can also run it as a dedicated
-   user that is a member of the `dcagent` group (see the socket note below).
-5. Add `rest_command.yaml` to HA configuration and automations from
+2. Read the generated token and add it to Home Assistant as a secret:
+   `sudo cat /etc/dcagent/dcagent-http-bridge.token`
+3. Enable and start the bridge:
+   `sudo systemctl enable --now dcagent-http-bridge.service`
+   The unit binds to `dcagent.service` and runs as the `dcagent` user.
+4. Add `rest_command.yaml` to HA configuration and automations from
    `automations.yaml`. `rest_command.yaml` loads the Authorization header from
    `secrets.yaml` via `!secret dcagent_auth_header` (see `secrets.yaml.example`);
    it must hold the same token as the bridge.
+
+When running from a source checkout instead of the package, copy
+`dcagent-http-bridge.py` somewhere on `PATH` (or run it directly), create the
+token yourself (`openssl rand -hex 32 > /etc/dcagent/dcagent-http-bridge.token`,
+`chmod 600`), and point the unit's `ExecStart` at your copy.
 
 ## Usage
 
@@ -120,6 +124,6 @@ Low-churn key example: `status 40_ha <value>`.
 ## MQTT alternative
 
 See `mqtt-alternative.yaml` for publishing via MQTT to a subscriber that runs
-`dcagent-send` (install it on PATH, e.g. `/usr/local/bin/dcagent-send`). The
-helper reads `DCAGENT_LISTEN_SOCKET` (default `/run/dcagent/dcagent.sock`) and
-requires netcat with Unix socket support (`nc -U`).
+`dcagent-send` (installed at `/usr/bin/dcagent-send`). The helper reads
+`DCAGENT_LISTEN_SOCKET` (default `/run/dcagent/dcagent.sock`) and requires
+netcat with Unix socket support (`nc -U`).

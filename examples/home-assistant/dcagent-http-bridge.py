@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """dcagent HTTP bridge (loopback) — Home Assistant example.
 
-Ships as an EXAMPLE. Listens on 127.0.0.1 only. Translates HA REST/MQTT
+Installed by the dcagent package at /usr/bin/dcagent-http-bridge (also kept
+here as an example). Listens on 127.0.0.1 only. Translates HA REST/MQTT
 triggers into single-line commands sent to the dcagent Unix domain socket.
 
 Environment:

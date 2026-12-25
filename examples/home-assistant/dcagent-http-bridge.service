@@ -7,8 +7,8 @@ PartOf=dcagent.service
 [Service]
 Type=simple
 User=dcagent
-EnvironmentFile=/etc/dcagent/dcagent-http-bridge.env
-ExecStart=/usr/local/bin/python3 /etc/dcagent/dcagent-http-bridge.py
+EnvironmentFile=-/etc/dcagent/dcagent-http-bridge.env
+ExecStart=/usr/bin/dcagent-http-bridge
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true

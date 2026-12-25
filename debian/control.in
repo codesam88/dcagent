@@ -16,3 +16,6 @@ Description: Delta Chat monitoring bot
  The package installs the dcagent bot, the dcagent-run-actions helper, a
  systemd service and a default configuration. Configure an account with
  "dcagent init" and then start the service with "systemctl start dcagent".
+ .
+ It also installs the optional Home Assistant HTTP bridge
+ (dcagent-http-bridge) and the dcagent-send helper.
