@@ -9,6 +9,20 @@ case "$1" in
         install -d -o dcagent -g dcagent -m 0750 /var/lib/dcagent
         install -d -o dcagent -g dcagent -m 0750 /etc/dcagent
 
+        # Provision a Home Assistant bridge token on first install.
+        bridge_token=/etc/dcagent/dcagent-http-bridge.token
+        if [ ! -f "$bridge_token" ]; then
+            umask 077
+            if command -v openssl >/dev/null 2>&1; then
+                openssl rand -hex 32 > "$bridge_token"
+            else
+                python3 -c 'import secrets; print(secrets.token_hex(32))' > "$bridge_token"
+            fi
+            chown dcagent:dcagent "$bridge_token"
+            chmod 600 "$bridge_token"
+            echo "dcagent: generated Home Assistant bridge token at $bridge_token"
+        fi
+
         if [ -d /run/systemd/system ]; then
             systemctl daemon-reload
             if systemctl is-enabled dcagent.service >/dev/null 2>&1; then
@@ -18,6 +32,8 @@ case "$1" in
                 echo "dcagent: configure an account with 'dcagent init <ADDR>', then run 'systemctl start dcagent'."
             fi
         fi
+
+        echo "dcagent: optional Home Assistant bridge installed; enable with 'systemctl enable --now dcagent-http-bridge'."
         ;;
 esac
 

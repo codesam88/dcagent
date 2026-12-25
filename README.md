@@ -227,8 +227,10 @@ examples/actions/disk-space-alert | nc -U /run/dcagent/dcagent.sock
 
 ## Home Assistant
 
-See [examples/home-assistant/README.md](examples/home-assistant/README.md) for the
-optional `dcagent-http-bridge` loopback HTTP bridge (and an MQTT alternative)
+The package installs the optional `dcagent-http-bridge` loopback HTTP bridge and
+the `dcagent-send` helper. See
+[examples/home-assistant/README.md](examples/home-assistant/README.md) for setup
+(and an MQTT alternative).
 exposing alerts and status to dcagent. That README includes setup, usage
 examples, an HTTP API reference, and the bridge CLI/configuration reference.
 
