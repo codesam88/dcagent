@@ -8,11 +8,12 @@ Type=simple
 User=dcagent
 Group=dcagent
 Environment=HOME=/var/lib/dcagent
+EnvironmentFile=-/etc/default/dcagent
 EnvironmentFile=-/etc/dcagent/dcagent.conf
 WorkingDirectory=/var/lib/dcagent
 RuntimeDirectory=dcagent
-ExecStart=/usr/local/bin/dcagent serve
-ExecStartPost=/usr/local/bin/dcagent-run-actions
+ExecStart=@BINDIR@/bin/dcagent serve
+ExecStartPost=@BINDIR@/bin/dcagent-run-actions
 Restart=on-failure
 RestartSec=10
 KillMode=process
