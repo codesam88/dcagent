@@ -67,8 +67,53 @@ this directory for how to call the bridge from Home Assistant.
 
 Add `rest_command.yaml` to your HA configuration and the automations from
 `automations.yaml`. `rest_command.yaml` loads the Authorization header from
-`secrets.yaml` via `!secret dcagent_auth_header` (see `secrets.yaml.example`);
+`secrets.yaml` via `!secret dcagent_token` (see `secrets.yaml.example`);
 it must hold the same token as the bridge.
+
+## Notify service
+
+HA's built-in `notify.rest` platform can target the bridge directly, so alerts
+and status updates work from any automation without hand-written REST commands.
+See `notify-rest.yaml`:
+
+```yaml
+notify:
+  - name: dcagent_alert
+    platform: rest
+    resource: http://127.0.0.1:8099/alert
+    method: POST_JSON
+    headers:
+      Authorization: !secret dcagent_token
+      Content-Type: application/json
+    message_param_name: message
+    data:
+      category: ha-alert
+```
+
+Each notifier fixes one action/category; add an entry per category, or use a
+custom integration if you need dynamic routing. Example usage:
+
+```yaml
+automation:
+  - alias: "Leak alert"
+    trigger:
+      - platform: state
+        entity_id: binary_sensor.leak_kitchen
+        to: "on"
+    action:
+      - service: notify.dcagent_alert
+        data:
+          message: "water leak detected"
+
+  - alias: "HA heartbeat"
+    trigger:
+      - platform: time_pattern
+        minutes: "/5"
+    action:
+      - service: notify.dcagent_status
+        data:
+          message: "ok"
+```
 
 ## HTTP API
 
