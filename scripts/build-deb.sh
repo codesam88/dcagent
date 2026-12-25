@@ -71,11 +71,9 @@ cp "$ROOT/examples/systemd/dcagent.conf" "$STAGE/etc/dcagent/dcagent.conf"
 sed 's|/usr/local/bin|/usr/bin|g' \
     "$ROOT/examples/systemd/dcagent.service" > "$STAGE/usr/lib/systemd/system/dcagent.service"
 
-# Home Assistant HTTP bridge and socket helper.
+# Home Assistant HTTP bridge.
 cp "$ROOT/examples/home-assistant/dcagent-http-bridge.py" "$STAGE/usr/bin/dcagent-http-bridge"
 chmod 755 "$STAGE/usr/bin/dcagent-http-bridge"
-cp "$ROOT/examples/home-assistant/dcagent-send" "$STAGE/usr/bin/dcagent-send"
-chmod 755 "$STAGE/usr/bin/dcagent-send"
 cp "$ROOT/examples/home-assistant/dcagent-http-bridge.conf" "$STAGE/etc/dcagent/dcagent-http-bridge.conf"
 chmod 600 "$STAGE/etc/dcagent/dcagent-http-bridge.conf"
 cp "$ROOT/examples/home-assistant/dcagent-http-bridge.service" \

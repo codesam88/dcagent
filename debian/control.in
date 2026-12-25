@@ -18,4 +18,4 @@ Description: Delta Chat monitoring bot
  "dcagent init" and then start the service with "systemctl start dcagent".
  .
  It also installs the optional Home Assistant HTTP bridge
- (dcagent-http-bridge) and the dcagent-send helper.
+ (dcagent-http-bridge).
