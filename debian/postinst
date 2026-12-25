@@ -9,7 +9,7 @@ case "$1" in
         install -d -o dcagent -g dcagent -m 0750 /var/lib/dcagent
         install -d -o dcagent -g dcagent -m 0750 /etc/dcagent
 
-        # Provision a Home Assistant bridge token on first install.
+        # Provision an HTTP bridge token on first install.
         bridge_token=/etc/dcagent/dcagent-http-bridge.token
         if [ ! -f "$bridge_token" ]; then
             umask 077
@@ -20,7 +20,7 @@ case "$1" in
             fi
             chown dcagent:dcagent "$bridge_token"
             chmod 600 "$bridge_token"
-            echo "dcagent: generated Home Assistant bridge token at $bridge_token"
+            echo "dcagent: generated HTTP bridge token at $bridge_token"
         fi
 
         if [ -d /run/systemd/system ]; then
@@ -33,7 +33,7 @@ case "$1" in
             fi
         fi
 
-        echo "dcagent: optional Home Assistant bridge installed; enable with 'systemctl enable --now dcagent-http-bridge'."
+        echo "dcagent: optional HTTP bridge installed; enable with 'systemctl enable --now dcagent-http-bridge'."
         ;;
 esac
 

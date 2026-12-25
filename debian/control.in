@@ -17,5 +17,5 @@ Description: Delta Chat monitoring bot
  systemd service and a default configuration. Configure an account with
  "dcagent init" and then start the service with "systemctl start dcagent".
  .
- It also installs the optional Home Assistant HTTP bridge
+ It also installs the optional loopback HTTP bridge
  (dcagent-http-bridge).

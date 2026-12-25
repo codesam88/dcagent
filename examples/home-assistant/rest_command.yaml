@@ -1,4 +1,5 @@
-# Home Assistant REST commands for dcagent bridge (loopback).
+# Example Home Assistant REST commands for the dcagent HTTP bridge (loopback).
+# Experimental: not yet validated end-to-end.
 # Requires in secrets.yaml (see secrets.yaml.example):
 #   dcagent_auth_header: "Bearer <same token as the bridge>"
 rest_command:

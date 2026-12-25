@@ -1,5 +1,5 @@
 [Unit]
-Description=dcagent HTTP bridge (Home Assistant)
+Description=dcagent loopback HTTP bridge
 BindsTo=dcagent.service
 After=dcagent.service
 PartOf=dcagent.service
