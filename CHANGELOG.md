@@ -9,13 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0-pre1] - 2026-12-25
+
 ### Added
+- `dcagent-http-bridge` and Home Assistant examples for sending alerts/status and triggering actions over HTTP/MQTT.
+- Man page (`dcagent.1`) generated from the CLI parser and installed by the package.
+- Hardening: download size limit, systemd sandboxing, admin-only commands, heartbeat authentication, and socket limits.
 - Debian/Ubuntu packages for amd64/arm64 (Debian 13, Ubuntu 24.04), built in the release workflow and attached to GitHub releases.
-- Manual (`workflow_dispatch`) and `test/**` branch triggers for the release workflow.
-- MIT `LICENSE` and this changelog.
+- Release hardening: prerelease detection, `SHA256SUMS`, changelog-driven release notes, and SLSA build provenance attestation.
+- CI workflow linting with `actionlint` and `zizmor`; the Makefile is now the source of truth for checks.
+- Dependabot, `SECURITY.md`, `CODEOWNERS`, and `CONTRIBUTING.md`.
+- MIT `LICENSE`.
 
 ### Changed
-- Release workflow fetches tags so package versions resolve on non-tag builds.
+- Command socket access is now allowed for members of the `dcagent` group, not only the owner/root.
+- Switched the external command transport from a named pipe to a Unix domain socket.
+- Bumped `deltachat-rpc-server` to 2.73.0.
+- Cached managed chat lists and deduplicated `selfstatus` writes to reduce RPC/SQLite churn.
+- `setup.sh` downloads release binaries from GitHub; the legacy Forgejo workflows were removed.
+- Release workflow uses the offline `make check` gate; live chatmail integration tests run on a schedule/manual trigger.
+- Build provenance uses `actions/attest` (the supported successor to `attest-build-provenance`).
+
+### Fixed
+- `config addr` reports the primary transport address on newer cores.
+- Release integration tests no longer block releases on flaky chatmail timing.
 
 ## [0.1.6] - 2026-04-27
 
