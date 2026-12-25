@@ -49,6 +49,7 @@ trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/DEBIAN" \
     "$STAGE/usr/bin" \
     "$STAGE/usr/lib/systemd/system" \
+    "$STAGE/etc/default" \
     "$STAGE/etc/dcagent" \
     "$STAGE/usr/share/doc/dcagent" \
     "$STAGE/usr/share/man/man1"
@@ -66,6 +67,8 @@ chmod 755 "$STAGE/usr/bin/dcagent"
 cp "$ROOT/scripts/dcagent-run-actions" "$STAGE/usr/bin/dcagent-run-actions"
 chmod 755 "$STAGE/usr/bin/dcagent-run-actions"
 cp "$ROOT/examples/systemd/dcagent.conf" "$STAGE/etc/dcagent/dcagent.conf"
+cp "$ROOT/examples/systemd/dcagent.default" "$STAGE/etc/default/dcagent"
+chmod 644 "$STAGE/etc/default/dcagent"
 
 # The pyz is installed under /usr/bin by this package, not /usr/local/bin.
 sed 's|/usr/local/bin|/usr/bin|g' \

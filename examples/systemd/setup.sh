@@ -14,6 +14,7 @@ SCRIPTDIR="$(cd "$(dirname "$0")" && pwd)"
 INSTALL_BIN=/usr/local/bin/dcagent
 RUN_ACTIONS_BIN=/usr/local/bin/dcagent-run-actions
 SERVICE_DEST=/etc/systemd/system/dcagent.service
+DEFAULT_DEST=/etc/default/dcagent
 CONF_DEST=/etc/dcagent/dcagent.conf
 DCAGENT_USER=dcagent
 DCAGENT_HOME=/var/lib/dcagent
@@ -86,6 +87,11 @@ if [[ -f "$CONF_DEST" ]]; then
 else
     echo "  $CONF_DEST"
 fi
+if [[ -f "$DEFAULT_DEST" ]]; then
+    echo "  $DEFAULT_DEST  (exists, will not be overwritten)"
+else
+    echo "  $DEFAULT_DEST"
+fi
 echo
 echo "Actions:"
 N=1
@@ -97,6 +103,7 @@ fi
 echo "  $N. install systemd unit to $SERVICE_DEST"; (( N++ ))
 echo "  $N. install helper to run all actions to $RUN_ACTIONS_BIN"; (( N++ ))
 echo "  $N. install config file to $CONF_DEST (unless exists)"; (( N++ ))
+echo "  $N. install defaults to $DEFAULT_DEST (unless exists)"; (( N++ ))
 echo "  $N. create per-script config dir $DCAGENT_CONF_DIR/conf.d"; (( N++ ))
 echo "  $N. create system user '$DCAGENT_USER' (unless exists)"; (( N++ ))
 echo "  $N. create chatmail account on nine.testrun.org as '$DEFAULT_NAME' (unless already configured)"; (( N++ ))
@@ -135,6 +142,9 @@ run install -m 644 "$SCRIPTDIR/dcagent.service" "$SERVICE_DEST"
 if [[ ! -f "$CONF_DEST" ]]; then
     run install -m 755 -d "$DCAGENT_CONF_DIR"
     run install -m 644 "$SCRIPTDIR/dcagent.conf" "$CONF_DEST"
+fi
+if [[ ! -f "$DEFAULT_DEST" ]]; then
+    run install -m 644 "$SCRIPTDIR/dcagent.default" "$DEFAULT_DEST"
 fi
 # Create config/action directories
 run install -m 755 -d "$DCAGENT_CONF_DIR"
@@ -195,8 +205,18 @@ else
 	run sudo -u "$DCAGENT_USER" "$INSTALL_BIN" admin
 fi
 
-if $LAUNCH; then
-    run systemctl enable --now dcagent
+# Generic defaults (DCAGENT_ENABLE). The deb maintainer scripts use the same file.
+# shellcheck disable=SC1091
+if [ -f /etc/default/dcagent ]; then
+    . /etc/default/dcagent
+fi
+DCAGENT_ENABLE="${DCAGENT_ENABLE:-0}"
+
+if systemctl is-enabled dcagent.service >/dev/null 2>&1; then
+    # Reinstall or upgrade: restart so the new binary and unit file take effect.
+    run systemctl restart dcagent.service
+elif [ "$DCAGENT_ENABLE" = "1" ] || $LAUNCH; then
+    run systemctl enable --now dcagent.service
 else
     echo "To start the service:"
     echo "  systemctl enable --now dcagent"
