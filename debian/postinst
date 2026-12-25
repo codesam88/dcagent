@@ -1,6 +1,20 @@
 #!/bin/sh
 set -e
 
+# Generic defaults (DCAGENT_ENABLE, DCAGENT_CONFIG_PATH). Safe to source: the
+# file only assigns shell variables.
+# shellcheck disable=SC1091
+if [ -f /etc/default/dcagent ]; then
+    . /etc/default/dcagent
+fi
+DCAGENT_ENABLE="${DCAGENT_ENABLE:-0}"
+
+# Stop + start a unit so upgrades pick up the new binary and unit file.
+restart_unit() {
+    systemctl stop "$1" >/dev/null 2>&1 || true
+    systemctl start "$1" >/dev/null 2>&1 || true
+}
+
 case "$1" in
     configure)
         if ! id dcagent >/dev/null 2>&1; then
@@ -25,15 +39,28 @@ case "$1" in
 
         if [ -d /run/systemd/system ]; then
             systemctl daemon-reload
+
             if systemctl is-enabled dcagent.service >/dev/null 2>&1; then
-                systemctl restart dcagent.service || true
-            else
+                # Upgrade or reinstall of an enabled service: restart it.
+                restart_unit dcagent.service
+                echo "dcagent: restarted dcagent.service."
+            elif [ "$DCAGENT_ENABLE" = "1" ]; then
                 systemctl enable dcagent.service
-                echo "dcagent: configure an account with 'dcagent init <ADDR>', then run 'systemctl start dcagent'."
+                restart_unit dcagent.service
+                echo "dcagent: enabled and started dcagent.service."
+            else
+                echo "dcagent: service not enabled. Configure an account and run"
+                echo "          'systemctl enable --now dcagent', or set DCAGENT_ENABLE=1 in"
+                echo "          /etc/default/dcagent."
+            fi
+
+            if systemctl is-enabled dcagent-http-bridge.service >/dev/null 2>&1; then
+                restart_unit dcagent-http-bridge.service
+                echo "dcagent: restarted dcagent-http-bridge.service."
+            else
+                echo "dcagent: optional HTTP bridge installed; enable with 'systemctl enable --now dcagent-http-bridge'."
             fi
         fi
-
-        echo "dcagent: optional HTTP bridge installed; enable with 'systemctl enable --now dcagent-http-bridge'."
         ;;
 esac
 

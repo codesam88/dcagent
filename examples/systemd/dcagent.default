@@ -1,0 +1,12 @@
+# /etc/default/dcagent
+# Generic defaults for dcagent.service. This file is sourced by the package
+# maintainer scripts and by the systemd unit. Runtime settings live in
+# /etc/dcagent/dcagent.conf and take precedence.
+
+# Enable and start the service during installation or upgrade (0/1).
+# Default 0: configure an account first with `dcagent init <ADDR>`.
+# An already-enabled service is restarted on upgrades regardless of this flag.
+DCAGENT_ENABLE=0
+
+# Root configuration directory (dcagent.conf, conf.d/, actions/, cron/).
+DCAGENT_CONFIG_PATH=/etc/dcagent

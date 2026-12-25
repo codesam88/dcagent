@@ -284,13 +284,15 @@ architecture from the [releases page](../../releases) and install it with:
 sudo apt install ./dcagent_<version>_<arch>.deb
 ```
 
-The package creates a `dcagent` system user, installs the systemd unit and a
-default `/etc/dcagent/dcagent.conf`, and enables the service. Configure an
-account, then start it:
+The package creates a `dcagent` system user and installs the systemd unit,
+`/etc/dcagent/dcagent.conf`, and `/etc/default/dcagent`. It does not start the
+service by default because an account must be configured first. To auto-start,
+set `DCAGENT_ENABLE=1` in `/etc/default/dcagent`, or configure and start it
+manually:
 
 ```bash
 sudo dcagent init <ADDR>
-sudo systemctl start dcagent
+sudo systemctl enable --now dcagent
 ```
 
 To build a package locally from a release binary:
@@ -302,13 +304,23 @@ make deb
 
 ### Configuration
 
-The service reads environment variables from `$DCAGENT_CONFIG_PATH/dcagent.conf`; action scripts may also load per-script overrides from `$DCAGENT_CONFIG_PATH/conf.d/<script>.conf`.
+The package installs `/etc/default/dcagent` with generic defaults for the
+service. The maintainer scripts and the systemd unit source it before
+`/etc/dcagent/dcagent.conf`, so application settings win.
+
+| Variable | Default | Description |
+|---|---|---|
+| `DCAGENT_ENABLE` | `0` | Enable and start the service during installation/upgrade. An already-enabled service is restarted on upgrades regardless of this flag. |
+| `DCAGENT_CONFIG_PATH` | `/etc/dcagent` | Root configuration directory. |
+
+The service reads runtime settings from `$DCAGENT_CONFIG_PATH/dcagent.conf`;
+action scripts may also load per-script overrides from
+`$DCAGENT_CONFIG_PATH/conf.d/<script>.conf`.
 
 Key settings:
 
 | Variable | Default | Description |
 |---|---|---|
-| `DCAGENT_CONFIG_PATH` | `/etc/dcagent` | Root config directory containing `dcagent.conf`, `conf.d/`, `actions/`, and `cron/` |
 | `DCAGENT_LISTEN_SOCKET` | `/run/dcagent/dcagent.sock` | Unix domain socket path for external commands |
 | `DCAGENT_HEARTBEAT` | `60` | Heartbeat broadcast interval (seconds) |
 | `DCAGENT_DOWNLOAD_LIMIT` | `10240` | Maximum download size in bytes (`0` = unlimited); the bot only needs small text messages |

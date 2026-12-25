@@ -1,2 +1,3 @@
+/etc/default/dcagent
 /etc/dcagent/dcagent.conf
 /etc/dcagent/dcagent-http-bridge.conf
