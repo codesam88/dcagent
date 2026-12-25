@@ -138,7 +138,9 @@ if ! id "$DCAGENT_USER" &>/dev/null; then
         --shell /usr/sbin/nologin "$DCAGENT_USER"
 fi
 
-run install -m 644 "$SCRIPTDIR/dcagent.service" "$SERVICE_DEST"
+# The unit is a template: @BINDIR@ becomes /usr/local for manual installs.
+echo "Rendering $SERVICE_DEST from dcagent.service.in (bindir /usr/local)"
+sed "s|@BINDIR@|/usr/local|g" "$SCRIPTDIR/dcagent.service.in" > "$SERVICE_DEST"
 if [[ ! -f "$CONF_DEST" ]]; then
     run install -m 755 -d "$DCAGENT_CONF_DIR"
     run install -m 644 "$SCRIPTDIR/dcagent.conf" "$CONF_DEST"

@@ -56,6 +56,9 @@ run:
 test-scripts:
 	bash -n examples/systemd/setup.sh
 	python3 scripts/check-alert-script examples/actions
+	grep -q '@BINDIR@' examples/systemd/dcagent.service.in
+	sed 's|@BINDIR@|/usr/local|g' examples/systemd/dcagent.service.in | grep -q 'ExecStart=/usr/local/bin/dcagent serve'
+	sed 's|@BINDIR@|/usr|g' examples/systemd/dcagent.service.in | grep -q 'ExecStart=/usr/bin/dcagent serve'
 
 # Run offline checks: Python lint/format, unit tests, file hygiene
 check: test-scripts

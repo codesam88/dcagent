@@ -70,9 +70,9 @@ cp "$ROOT/examples/systemd/dcagent.conf" "$STAGE/etc/dcagent/dcagent.conf"
 cp "$ROOT/examples/systemd/dcagent.default" "$STAGE/etc/default/dcagent"
 chmod 644 "$STAGE/etc/default/dcagent"
 
-# The pyz is installed under /usr/bin by this package, not /usr/local/bin.
-sed 's|/usr/local/bin|/usr/bin|g' \
-    "$ROOT/examples/systemd/dcagent.service" > "$STAGE/usr/lib/systemd/system/dcagent.service"
+# The unit is a template: @BINDIR@ becomes /usr for the package.
+sed "s|@BINDIR@|/usr|g" \
+    "$ROOT/examples/systemd/dcagent.service.in" > "$STAGE/usr/lib/systemd/system/dcagent.service"
 
 # Optional HTTP bridge.
 cp "$ROOT/examples/home-assistant/dcagent-http-bridge.py" "$STAGE/usr/bin/dcagent-http-bridge"
