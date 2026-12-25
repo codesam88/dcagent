@@ -4,7 +4,7 @@
 # Usage: scripts/build-deb.sh <pyz> <deb-arch> <version>
 #   <pyz>      path to dist/dcagent-<uname -m>.pyz
 #   <deb-arch> Debian architecture (amd64, arm64)
-#   <version>  package version without leading "v" (e.g. 0.2.0)
+#   <version>  package version without leading "v" (e.g. 0.2.0 or 0.2.0-pre1)
 #
 # The result is written to dist/dcagent_<version>_<deb-arch>.deb.
 
@@ -31,6 +31,10 @@ case "$VERSION" in
         DEB_VERSION="${VERSION}-1"
         ;;
 esac
+
+# GitHub release asset names normalize "~" to ".", so use a filename-safe
+# version for the .deb filename while keeping the Debian version for control.
+DEB_FILE_VERSION="${DEB_VERSION//\~/.}"
 
 SCRIPTDIR=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$SCRIPTDIR/.." && pwd)
@@ -84,6 +88,6 @@ uv run --quiet --with argparse-manpage argparse-manpage \
 gzip -n -9 "$STAGE/usr/share/man/man1/dcagent.1"
 
 mkdir -p "$ROOT/dist"
-OUT="$ROOT/dist/dcagent_${DEB_VERSION}_${DEB_ARCH}.deb"
+OUT="$ROOT/dist/dcagent_${DEB_FILE_VERSION}_${DEB_ARCH}.deb"
 dpkg-deb --build --root-owner-group "$STAGE" "$OUT"
 echo "Built $OUT"
