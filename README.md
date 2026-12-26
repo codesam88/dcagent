@@ -60,7 +60,7 @@ Each command returns a single `ok: ...` or `error: ...` response line; send `qui
 
 | Command | Syntax | Description |
 |---|---|---|
-| `alert` | `alert <category> [message]` | Send message to all alert chats. See handling of alert messages for details. |
+| `alert` | `alert [--dedup=DURATION] <category> [message]` | Send message to all alert chats. See handling of alert messages for details. |
 | `status` | `status <key> <value>` | Set bot status. See handling of bot status field for details. |
 | `dcmsg` | `dcmsg <message>` | Send a raw message to all admin chats (only available in `--testmode`). |
 
@@ -70,7 +70,7 @@ Each command returns a single `ok: ...` or `error: ...` response line; send `qui
 package) sanitizes and sends a single command:
 
 ```bash
-dcagent-send alert <category> [message]
+dcagent-send alert [--dedup=DURATION] <category> [message]
 dcagent-send status <key> <value>
 ```
 
@@ -210,10 +210,27 @@ Testmode must stay off in production; never pass `--testmode` to the systemd ser
 
 **Handling of Alert Inputs**
 
-- `alert` inputs are deduplicated per category — repeating messages are ignored
-- An empty category ("") is always sent immediately, without deduplication
+- `alert` inputs are deduplicated per category: an identical repeat is ignored
+  until the message changes.
+- `--dedup=DURATION` adds a repeat throttle: an unchanged message is re-sent at
+  most once per `DURATION` (`30s`, `5m`, `1h`, `1h30m`, or plain seconds).
+  `--dedup=0` disables the throttle and sends every repeat. The default is the
+  value of `DCAGENT_ALERT_DEDUP`, which is infinite when unset: identical repeats
+  stay suppressed until the message changes, so existing scripts keep the
+  historical behaviour.
+- Changed messages are always sent immediately, even while a repeat throttle is
+  active.
+- An empty category ("") is always sent immediately, without per-category
+  deduplication (still subject to the global caps).
 - Transitioning from non-empty to empty message is called 'recovery' and causes
-  the agent to send a special message: `<category>: recovered (was: <previous message>)`
+  the agent to send a special message: `<category>: recovered (was: <previous message>)`.
+  Recovery is never delayed by the repeat throttle.
+- Global send caps bound total alert traffic: `DCAGENT_ALERT_MAX_PER_MINUTE`
+  (default 20) and `DCAGENT_ALERT_MAX_PER_HOUR` (default 120). Set to 0 to
+  disable. Alerts exceeding a cap are answered with
+  `ok: alert suppressed (global rate limit)`.
+- Status updates are throttled per key by `DCAGENT_STATUS_DEDUP` (default 60s,
+  0 = disable).
 
 Since categories are included with the alert and recovery messages, they should
 be human-readable and the message should avoid repeating information already
@@ -229,6 +246,9 @@ examples/actions/disk-space-alert | nc -U /run/dcagent/dcagent.sock
 
 `dcagent-http-bridge` is a loopback HTTP/REST bridge to dcagent's Unix socket,
 installed by the package for local applications that expect an HTTP interface.
+It is a pass-through: it validates and filters input, then forwards a single
+`alert`/`status` command to the socket. Deduplication and rate limiting live in
+the agent, not the bridge.
 
 The `examples/home-assistant/` directory contains an experimental Home Assistant
 example (REST commands and automations; not yet validated end-to-end). See

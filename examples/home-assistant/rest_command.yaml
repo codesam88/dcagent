@@ -9,7 +9,7 @@ rest_command:
     headers:
       Authorization: !secret dcagent_token
       Content-Type: "application/json"
-    payload: '{"category": "{{ category }}", "message": "{{ message }}"}'
+    payload: '{"category": "{{ category }}", "message": "{{ message }}", "dedup": {{ dedup | default(0) }}}'
 
   dcagent_status:
     url: "http://127.0.0.1:8099/status"

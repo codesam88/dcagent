@@ -1,5 +1,8 @@
 # Example Home Assistant automations for the dcagent HTTP bridge.
 # Experimental: not yet validated end-to-end. Adjust entity IDs to your setup.
+#
+# The notification title becomes the alert category (filtered by the bridge),
+# and notify.dcagent_note1h re-sends an unchanged alert at most once per hour.
 
 - alias: "dcagent leak alert"
   trigger:
@@ -7,9 +10,9 @@
       entity_id: binary_sensor.leak_kitchen
       to: "on"
   action:
-    - service: rest_command.dcagent_alert
+    - service: notify.dcagent_note1h
       data:
-        category: "ha-leak-kitchen"
+        title: "Water leak kitchen"
         message: "water leak detected"
 
 - alias: "dcagent leak clear"
@@ -18,9 +21,9 @@
       entity_id: binary_sensor.leak_kitchen
       to: "off"
   action:
-    - service: rest_command.dcagent_alert
+    - service: notify.dcagent_note1h
       data:
-        category: "ha-leak-kitchen"
+        title: "Water leak kitchen"
         message: ""
 
 - alias: "dcagent smoke alert"
@@ -29,9 +32,9 @@
       entity_id: binary_sensor.smoke_living
       to: "on"
   action:
-    - service: rest_command.dcagent_alert
+    - service: notify.dcagent_note1h
       data:
-        category: "ha-smoke-living"
+        title: "Smoke living room"
         message: "smoke detected"
 
 - alias: "dcagent smoke clear"
@@ -40,9 +43,9 @@
       entity_id: binary_sensor.smoke_living
       to: "off"
   action:
-    - service: rest_command.dcagent_alert
+    - service: notify.dcagent_note1h
       data:
-        category: "ha-smoke-living"
+        title: "Smoke living room"
         message: ""
 
 - alias: "dcagent UPS on battery"
@@ -51,9 +54,9 @@
       entity_id: sensor.ups_status
       to: "OB"
   action:
-    - service: rest_command.dcagent_alert
+    - service: notify.dcagent_note1h
       data:
-        category: "ha-ups-power"
+        title: "UPS power"
         message: "UPS on battery"
 
 - alias: "dcagent UPS clear"
@@ -62,9 +65,9 @@
       entity_id: sensor.ups_status
       to: "OL"
   action:
-    - service: rest_command.dcagent_alert
+    - service: notify.dcagent_note1h
       data:
-        category: "ha-ups-power"
+        title: "UPS power"
         message: ""
 
 - alias: "dcagent HA status heartbeat"
@@ -72,7 +75,6 @@
     - platform: time_pattern
       minutes: "/5"
   action:
-    - service: rest_command.dcagent_status
+    - service: notify.dcagent_status
       data:
-        key: "40_ha"
-        value: "ok"
+        message: "ok"

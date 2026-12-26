@@ -27,7 +27,6 @@ def bridge():
 def server(bridge, monkeypatch):
     monkeypatch.setattr(bridge, "TOKEN", "secret-token")
     monkeypatch.setattr(bridge, "TOKEN_FILE", "")
-    monkeypatch.setattr(bridge, "_RATE_LIMITER", bridge.RateLimiter(window=0.0))
     from unittest.mock import MagicMock
 
     mw = MagicMock(return_value=True)
@@ -123,10 +122,58 @@ def test_alert_success(server):
     assert "alert ha-leak water" in (args[-1] if len(args) else mw.call_args.kwargs.get("line", ""))
 
 
-def test_alert_invalid_category(server):
+def test_alert_invalid_category_is_filtered(server):
     httpd, mw, bridge = server
     status, body = _req(httpd.server_port, "/alert", method="POST", data={"category": "bad!", "message": "x"})
+    assert status == 200
+    line = mw.call_args[0][-1]
+    assert "alert bad x" in str(line)
+
+
+def test_alert_empty_category_falls_back(server):
+    httpd, mw, bridge = server
+    status, body = _req(httpd.server_port, "/alert", method="POST", data={"category": "", "message": "x"})
+    assert status == 200
+    line = mw.call_args[0][-1]
+    assert "alert ha-alert x" in str(line)
+
+
+def test_alert_dedup_forwarded(server):
+    httpd, mw, bridge = server
+    status, body = _req(
+        httpd.server_port,
+        "/alert",
+        method="POST",
+        data={"category": "ha-leak", "message": "water", "dedup": "1h"},
+    )
+    assert status == 200
+    line = mw.call_args[0][-1]
+    assert "alert --dedup=3600 ha-leak water" in str(line)
+
+
+def test_alert_dedup_zero_forwarded(server):
+    httpd, mw, bridge = server
+    status, body = _req(
+        httpd.server_port,
+        "/alert",
+        method="POST",
+        data={"category": "ha-leak", "message": "water", "dedup": 0},
+    )
+    assert status == 200
+    line = mw.call_args[0][-1]
+    assert "alert --dedup=0 ha-leak water" in str(line)
+
+
+def test_alert_invalid_dedup(server):
+    httpd, mw, bridge = server
+    status, body = _req(
+        httpd.server_port,
+        "/alert",
+        method="POST",
+        data={"category": "ha-leak", "message": "water", "dedup": "soon"},
+    )
     assert status == 400
+    assert body["error"] == "invalid dedup"
 
 
 def test_alert_message_too_long(server):
@@ -160,32 +207,13 @@ def test_status_invalid_key(server):
     assert status == 400
 
 
-def test_rate_limit(server, monkeypatch):
-    httpd, mw, bridge_mod = server
-    # fresh limiter with a real window; monkeypatch restores it after the test
-    monkeypatch.setattr(bridge_mod, "_RATE_LIMITER", bridge_mod.RateLimiter(window=5.0))
-    # first ok
-    s1, _ = _req(httpd.server_port, "/alert", method="POST", data={"category": "ha-rl", "message": "m"})
-    assert s1 == 200
-    # immediate second -> 429
-    s2, _ = _req(httpd.server_port, "/alert", method="POST", data={"category": "ha-rl", "message": "m2"})
-    assert s2 == 429
-
-
-def test_status_rate_limit(server, monkeypatch):
-    httpd, mw, bridge_mod = server
-    monkeypatch.setattr(bridge_mod, "_RATE_LIMITER", bridge_mod.RateLimiter(window=5.0))
-    s1, _ = _req(httpd.server_port, "/status", method="POST", data={"key": "40_ha", "value": "ok"})
-    assert s1 == 200
-    # immediate second write for the same key -> 429
-    s2, _ = _req(httpd.server_port, "/status", method="POST", data={"key": "40_ha", "value": "ok"})
-    assert s2 == 429
-    # a different key has its own bucket
-    s3, _ = _req(httpd.server_port, "/status", method="POST", data={"key": "41_ha", "value": "ok"})
-    assert s3 == 200
-    # alerts are namespaced separately from status keys
-    s4, _ = _req(httpd.server_port, "/alert", method="POST", data={"category": "40_ha", "message": "m"})
-    assert s4 == 200
+def test_repeated_alerts_are_not_bridge_rate_limited(server):
+    """The bridge is a pass-through; dedup happens in the agent."""
+    httpd, mw, bridge = server
+    for _ in range(3):
+        status, _ = _req(httpd.server_port, "/alert", method="POST", data={"category": "ha-rl", "message": "m"})
+        assert status == 200
+    assert mw.call_count == 3
 
 
 def test_body_cap(server):
@@ -218,12 +246,34 @@ def test_valid_key_length_boundary(bridge):
     assert bridge.valid_key("") is False
 
 
-def test_rate_limiter_bounded(bridge):
-    rl = bridge.RateLimiter(window=0.0)
-    for i in range(3000):
-        assert rl.allow(f"key-{i}") is True
-    # the dict must stay bounded via oldest-half eviction
-    assert len(rl._last) <= bridge.MAX_RATE_KEYS + 1
+def test_filter_category(bridge):
+    assert bridge.filter_category("Water leak kitchen") == "water-leak-kitchen"
+    assert bridge.filter_category("🚨 Water leak!") == "water-leak"
+    assert bridge.filter_category("  Ha-Smoke_Living:1  ") == "ha-smoke_living:1"
+    assert bridge.filter_category("!!!") == bridge.DEFAULT_CATEGORY
+    assert bridge.filter_category("") == bridge.DEFAULT_CATEGORY
+    assert bridge.filter_category(None) == bridge.DEFAULT_CATEGORY
+    assert bridge.filter_category("a" * 100) == "a" * 64
+    for value in ("Water leak", "ha-smoke_living:1", "a" * 64):
+        assert bridge.CATEGORY_RE.match(bridge.filter_category(value))
+
+
+def test_parse_duration(bridge):
+    assert bridge.parse_duration("30s") == 30.0
+    assert bridge.parse_duration("5m") == 300.0
+    assert bridge.parse_duration("1h") == 3600.0
+    assert bridge.parse_duration("1h30m") == 5400.0
+    assert bridge.parse_duration(3600) == 3600.0
+    assert bridge.parse_duration("0") == 0.0
+    assert bridge.parse_duration("soon") is None
+    assert bridge.parse_duration("-5") is None
+    assert bridge.parse_duration(None) is None
+
+
+def test_format_duration(bridge):
+    assert bridge.format_duration(3600.0) == "3600"
+    assert bridge.format_duration(0.0) == "0"
+    assert bridge.format_duration(0.5) == "0.5"
 
 
 def test_constant_time_compare(bridge):
