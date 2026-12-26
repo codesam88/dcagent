@@ -4,6 +4,7 @@ import os
 import pwd
 import socket
 import struct
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -180,7 +181,8 @@ def test_alert_state_no_change_default_suppresses():
     """Same message should be suppressed when the default (infinite) throttle applies."""
     alerts = AlertState()
     alerts.messages["disk"] = "95% full"
-    text, reason, new_message = alerts.evaluate("disk", "95% full", float("inf"), 1.0)
+    alerts.sent_at["disk"] = 100.0
+    text, reason, new_message = alerts.evaluate("disk", "95% full", float("inf"), 101.0)
     assert text is None
     assert reason == "deduplicated"
     assert new_message == "95% full"
@@ -513,6 +515,7 @@ def test_socket_dispatch_alert_suppressed():
     rpc.get_config.return_value = "42"
     alerts, status_state = _dispatch_state()
     alerts.messages["disk"] = "95% full"
+    alerts.sent_at["disk"] = time.monotonic()
     result = _dispatch("alert disk 95% full", rpc, alerts=alerts, status_state=status_state)
     assert result == "ok: alert suppressed (deduplicated)"
     rpc.send_msg.assert_not_called()
@@ -582,6 +585,40 @@ def test_socket_dispatch_status_throttled(monkeypatch):
     assert second == "ok: status throttled"
     assert status_map == {"cpu": "45%"}
     rpc.set_config.assert_called_once()
+
+
+def test_socket_dispatch_status_first_update_on_fresh_boot(monkeypatch):
+    """A small monotonic clock (fresh boot) must not throttle the first update."""
+    import dcagent.agent as agent
+
+    monkeypatch.setattr(agent.time, "monotonic", lambda: 5.0)
+    monkeypatch.setattr(agent, "_last_selfstatus", {})
+    rpc = MagicMock()
+    status_map = {}
+    result = _dispatch("status cpu 45%", rpc, status_map=status_map)
+    assert result == "ok: status updated"
+    rpc.set_config.assert_called_once()
+
+
+def test_alert_state_unsent_remembered_message_sends():
+    """A remembered message that was never sent is not treated as a repeat."""
+    alerts = AlertState()
+    alerts.messages["disk"] = "95% full"
+    text, reason, _ = alerts.evaluate("disk", "95% full", 3600.0, 5.0)
+    assert text == "disk: 95% full"
+    assert reason is None
+
+
+def test_alert_state_repeat_throttle_on_fresh_boot():
+    """The repeat interval must be measured from the last send, not from boot."""
+    alerts = AlertState()
+    alerts.messages["disk"] = "95% full"
+    alerts.sent_at["disk"] = 5.0
+    text, reason, _ = alerts.evaluate("disk", "95% full", 3600.0, 5.0 + 3599)
+    assert text is None
+    assert reason == "deduplicated"
+    text, _, _ = alerts.evaluate("disk", "95% full", 3600.0, 5.0 + 3600)
+    assert text == "disk: 95% full"
 
 
 def test_socket_dispatch_status_missing_args():
