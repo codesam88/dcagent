@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0-rc4] - 2026-12-26
+
+### Added
+- `alert --dedup=DURATION` repeat throttle per category. The default keeps identical alerts suppressed until the message changes; `--dedup=0` disables the throttle.
+- Configurable global alert caps (`DCAGENT_ALERT_MAX_PER_MINUTE`, `DCAGENT_ALERT_MAX_PER_HOUR`) and per-key status throttle (`DCAGENT_STATUS_DEDUP`).
+- The HTTP bridge filters supplied categories (e.g. Home Assistant notification titles) into valid slugs.
+
+### Changed
+- Deduplication and rate limiting now live in the agent core; the HTTP bridge is a pass-through and no longer rate limits.
+- Home Assistant `notify.rest` examples use the notification title as the alert category, with `dcagent_alert` (no throttle) and `dcagent_note1h` (hourly repeats) presets.
+
 ## [0.2.0-pre3] - 2026-12-26
 
 ### Added
