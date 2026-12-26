@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0-pre3] - 2026-12-26
+
+### Added
+- Home Assistant `notify.rest` example for the HTTP bridge.
+- Bridge logging: authentication failures, invalid input and socket write errors go to journald; new `DCAGENT_HTTP_BRIDGE_LOG_LEVEL` (default `info`).
+
+### Changed
+- The systemd unit is rendered from a `@BINDIR@` template.
+- New `/etc/default/dcagent` for service defaults (`DCAGENT_ENABLE`, `DCAGENT_CONFIG_PATH`); enabled services are restarted on package upgrades.
+
+## [0.2.0-pre2] - 2026-12-25
+
+### Added
+- The HTTP bridge (`dcagent-http-bridge`) is now installed by the Debian/Ubuntu package, with a default config, systemd unit and a generated bearer token.
+
+### Changed
+- Renamed the bridge env conffile to `dcagent-http-bridge.conf`.
+- `dcagent-send` is no longer packaged (kept as an example).
+- Docs revised: the bridge is generic; the Home Assistant setup is an example.
+
 ## [0.2.0-pre1] - 2026-12-25
 
 ### Added
