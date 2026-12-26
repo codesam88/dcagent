@@ -59,11 +59,12 @@ curl -sS -X POST http://127.0.0.1:8099/status \
   -d '{"key":"40_ha","value":"ok"}'
 ```
 
-Or talk to the socket directly (no HTTP/token) with netcat:
+Or talk to the socket directly (no HTTP/token) with netcat. Use `nc -N` to
+close the connection after EOF:
 
 ```bash
-echo 'alert leak-kitchen water' | nc -U /run/dcagent/dcagent.sock
-echo 'status 40_ha ok' | nc -U /run/dcagent/dcagent.sock
+echo 'alert leak-kitchen water' | nc -UN /run/dcagent/dcagent.sock
+echo 'status 40_ha ok' | nc -UN /run/dcagent/dcagent.sock
 ```
 
 ## Home Assistant Integration

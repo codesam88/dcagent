@@ -57,6 +57,8 @@ and `man dcagent` (installed by the Debian/Ubuntu package; regenerate locally wi
 The Unix domain socket is a request/response interface for external processes (e.g. monitoring scripts) running on the same host.
 Commands are newline-delimited; each line starts with a command word followed by space-separated arguments.
 Each command returns a single `ok: ...` or `error: ...` response line; send `quit` to close the connection.
+The connection stays open for multiple commands, so pipe through `nc -UN` (OpenBSD netcat) to close it
+after EOF, or append `quit` for other netcat implementations.
 
 | Command | Syntax | Description |
 |---|---|---|
@@ -169,21 +171,21 @@ Start the agent with `--listen-socket` (or set `DCAGENT_LISTEN_SOCKET`):
 uv run dcagent serve --listen-socket /tmp/dcagent.sock
 ```
 
-Then send commands to the socket with `nc -U`:
+Then send commands to the socket with `nc -UN`:
 
 ```bash
 # Send an alert
-echo "alert disk-usage-root disk 95% full" | nc -U /tmp/dcagent.sock
+echo "alert disk-usage-root disk 95% full" | nc -UN /tmp/dcagent.sock
 
 # Clear an alert (sends recovery message on first clear)
-echo "alert disk-usage-root" | nc -U /tmp/dcagent.sock
+echo "alert disk-usage-root" | nc -UN /tmp/dcagent.sock
 
 # Update status
-echo "status disk 95%" | nc -U /tmp/dcagent.sock
+echo "status disk 95%" | nc -UN /tmp/dcagent.sock
 
 # Send a message to admin chats (testmode only)
 uv run dcagent serve --listen-socket /tmp/dcagent.sock --testmode
-# Then: echo "dcmsg Test message to admin" | nc -U /tmp/dcagent.sock
+# Then: echo "dcmsg Test message to admin" | nc -UN /tmp/dcagent.sock
 ```
 
 Each command returns a single `ok: ...` or `error: ...` line. The agent creates
@@ -239,7 +241,7 @@ individual sensor names as part of the category, thus supporting
 multiple/parallel alarm types.
 
 ```bash
-examples/actions/disk-space-alert | nc -U /run/dcagent/dcagent.sock
+examples/actions/disk-space-alert | nc -UN /run/dcagent/dcagent.sock
 ```
 
 ## HTTP bridge
@@ -373,7 +375,7 @@ Ready-made example scripts are in `examples/actions/`.
 They output alerts and status updates that can be sent to the socket:
 
 ```bash
-examples/actions/disk-space-alert | nc -U /run/dcagent/dcagent.sock
+examples/actions/disk-space-alert | nc -UN /run/dcagent/dcagent.sock
 ```
 
 ### Usage
@@ -384,8 +386,8 @@ for external commands.
 Send alerts or status updates via the socket:
 
 ```bash
-echo "alert Disk /data is 95% full" | nc -U /run/dcagent/dcagent.sock
-echo "status 01_reboot [needs-reboot]" | nc -U /run/dcagent/dcagent.sock
+echo "alert Disk /data is 95% full" | nc -UN /run/dcagent/dcagent.sock
+echo "status 01_reboot [needs-reboot]" | nc -UN /run/dcagent/dcagent.sock
 ```
 
 To grant another user access, add it to the `dcagent` group (the socket is
