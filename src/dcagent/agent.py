@@ -154,8 +154,8 @@ class AlertState:
             # Repeat throttle disabled: send identical repeats.
             text = f"{category}: {message}"
         else:
-            last_sent = self.sent_at.get(category, 0.0)
-            if now - last_sent < dedup:
+            last_sent = self.sent_at.get(category)
+            if last_sent is not None and now - last_sent < dedup:
                 return None, "deduplicated", message
             text = f"{category}: {message}"
 
@@ -200,7 +200,10 @@ class StatusState:
     def allow(self, key, now):
         if self.dedup <= 0:
             return True
-        return now - self.sent_at.get(key, 0.0) >= self.dedup
+        last = self.sent_at.get(key)
+        if last is None:
+            return True
+        return now - last >= self.dedup
 
     def record(self, key, now):
         self.sent_at[key] = now
