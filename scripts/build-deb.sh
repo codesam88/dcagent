@@ -51,6 +51,7 @@ mkdir -p "$STAGE/DEBIAN" \
     "$STAGE/usr/lib/systemd/system" \
     "$STAGE/etc/default" \
     "$STAGE/etc/dcagent" \
+    "$STAGE/usr/share/dcagent" \
     "$STAGE/usr/share/doc/dcagent" \
     "$STAGE/usr/share/man/man1"
 
@@ -69,6 +70,9 @@ chmod 755 "$STAGE/usr/bin/dcagent-run-actions"
 cp "$ROOT/examples/systemd/dcagent.conf" "$STAGE/etc/dcagent/dcagent.conf"
 cp "$ROOT/examples/systemd/dcagent.default" "$STAGE/etc/default/dcagent"
 chmod 644 "$STAGE/etc/default/dcagent"
+# Default crontab; postinst installs it into the dcagent user's crontab.
+cp "$ROOT/examples/systemd/dcagent.crontab" "$STAGE/usr/share/dcagent/dcagent.crontab"
+chmod 644 "$STAGE/usr/share/dcagent/dcagent.crontab"
 
 # The unit is a template: @BINDIR@ becomes /usr for the package.
 sed "s|@BINDIR@|/usr|g" \

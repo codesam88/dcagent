@@ -15,13 +15,59 @@ restart_unit() {
     systemctl start "$1" >/dev/null 2>&1 || true
 }
 
+CRONTAB_DEFAULT=/usr/share/dcagent/dcagent.crontab
+CRONTAB_INSTALLED=/etc/dcagent/crontab.installed
+
+# Install the default crontab unless the user modified the existing one.
+# A stored copy of the last installed default lets us update an unmodified
+# crontab on upgrades while still preserving local changes.
+install_crontab() {
+    [ -f "$CRONTAB_DEFAULT" ] || return 0
+    current=$(crontab -u dcagent -l 2>/dev/null) || current=""
+    if [ -z "$current" ]; then
+        crontab -u dcagent "$CRONTAB_DEFAULT"
+        cp "$CRONTAB_DEFAULT" "$CRONTAB_INSTALLED"
+        echo "dcagent: installed default crontab."
+        return 0
+    fi
+    if [ "$current" = "$(cat "$CRONTAB_DEFAULT")" ]; then
+        cp "$CRONTAB_DEFAULT" "$CRONTAB_INSTALLED"
+        return 0
+    fi
+    if [ -f "$CRONTAB_INSTALLED" ] && [ "$current" = "$(cat "$CRONTAB_INSTALLED")" ]; then
+        crontab -u dcagent "$CRONTAB_DEFAULT"
+        cp "$CRONTAB_DEFAULT" "$CRONTAB_INSTALLED"
+        echo "dcagent: updated default crontab."
+        return 0
+    fi
+    echo "dcagent: WARNING: existing dcagent crontab differs from the default;" >&2
+    echo "dcagent: not overwriting it. Compare $CRONTAB_DEFAULT with" >&2
+    echo "dcagent: 'crontab -u dcagent -l' and update it manually if needed." >&2
+    return 0
+}
+
 case "$1" in
     configure)
         if ! id dcagent >/dev/null 2>&1; then
             useradd --system --home-dir /var/lib/dcagent --shell /usr/sbin/nologin dcagent
         fi
+        # crontab is SGID crontab, and the service runs with NoNewPrivileges;
+        # the dcagent user needs the crontab group to read its own crontab.
+        if getent group crontab >/dev/null 2>&1; then
+            usermod -aG crontab dcagent >/dev/null 2>&1 || true
+        fi
         install -d -o dcagent -g dcagent -m 0750 /var/lib/dcagent
         install -d -o dcagent -g dcagent -m 0750 /etc/dcagent
+        # Action script layout (scripts, per-script config, cron interval dirs).
+        install -d -m 0755 \
+            /etc/dcagent/actions \
+            /etc/dcagent/conf.d \
+            /etc/dcagent/cron/hourly.d \
+            /etc/dcagent/cron/daily.d \
+            /etc/dcagent/cron/weekly.d \
+            /etc/dcagent/cron/monthly.d \
+            /etc/dcagent/cron/yearly.d
+        install_crontab
 
         # Provision an HTTP bridge token on first install.
         bridge_token=/etc/dcagent/dcagent-http-bridge.token
