@@ -18,6 +18,7 @@ Environment:
 import argparse
 import hmac
 import json
+import logging
 import os
 import re
 import socket
@@ -26,6 +27,10 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
+
+log = logging.getLogger("dcagent.http_bridge")
+# Keep test/import output quiet; main() configures real logging to stderr.
+log.addHandler(logging.NullHandler())
 
 CATEGORY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
 MAX_LEN = 500
@@ -207,6 +212,11 @@ def _read_json(handler):
         return None
 
 
+def _client(handler):
+    host, port = handler.client_address[:2]
+    return "{}:{}".format(host, port)
+
+
 class HAHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -239,24 +249,29 @@ class HAHandler(BaseHTTPRequestHandler):
                 token = ft
 
         if not check_bearer(self.headers.get("Authorization", ""), token):
+            log.warning("unauthorized %s %s from %s", self.command, parsed.path, _client(self))
             _json_response(self, 401, {"error": "unauthorized"})
             return
 
         if parsed.path == "/alert":
             data = _read_json(self)
             if data is None:
+                log.warning("invalid JSON body to %s from %s", parsed.path, _client(self))
                 _json_response(self, 400, {"error": "invalid json"})
                 return
             category = data.get("category", "")
             message = data.get("message", "")
             if not valid_category(category):
+                log.warning("invalid category in %s request from %s", parsed.path, _client(self))
                 _json_response(self, 400, {"error": "invalid category"})
                 return
             ok, message = valid_message(message)
             if not ok:
+                log.warning("invalid message in %s request from %s", parsed.path, _client(self))
                 _json_response(self, 400, {"error": "invalid message"})
                 return
             if not _RATE_LIMITER.allow(category):
+                log.info("rate limited alert category %s from %s", category, _client(self))
                 _json_response(self, 429, {"error": "rate limited"})
                 return
             if message == "":
@@ -264,6 +279,12 @@ class HAHandler(BaseHTTPRequestHandler):
             else:
                 line = "alert {} {}".format(category, message)
             if not write_socket(SOCKET_PATH, line):
+                log.error(
+                    "socket write to %s failed for %s from %s",
+                    SOCKET_PATH,
+                    parsed.path,
+                    _client(self),
+                )
                 _json_response(self, 503, {"error": "socket write failed"})
                 return
             _json_response(self, 200, {"status": "ok"})
@@ -271,32 +292,54 @@ class HAHandler(BaseHTTPRequestHandler):
         elif parsed.path == "/status":
             data = _read_json(self)
             if data is None:
+                log.warning("invalid JSON body to %s from %s", parsed.path, _client(self))
                 _json_response(self, 400, {"error": "invalid json"})
                 return
             key = data.get("key", "")
             value = data.get("value", "")
             if not valid_key(key):
+                log.warning("invalid status key in %s request from %s", parsed.path, _client(self))
                 _json_response(self, 400, {"error": "invalid key"})
                 return
             ok, value = valid_value(value)
             if not ok:
+                log.warning("invalid status value in %s request from %s", parsed.path, _client(self))
                 _json_response(self, 400, {"error": "invalid value"})
                 return
             if not _RATE_LIMITER.allow("status:" + key):
+                log.info("rate limited status key %s from %s", key, _client(self))
                 _json_response(self, 429, {"error": "rate limited"})
                 return
             line = "status {} {}".format(key, value)
             if not write_socket(SOCKET_PATH, line):
+                log.error(
+                    "socket write to %s failed for %s from %s",
+                    SOCKET_PATH,
+                    parsed.path,
+                    _client(self),
+                )
                 _json_response(self, 503, {"error": "socket write failed"})
                 return
             _json_response(self, 200, {"status": "ok"})
 
         else:
+            log.debug("unknown path %s from %s", parsed.path, _client(self))
             _json_response(self, 404, {"error": "not found"})
+
+
+def _configure_logging():
+    """Send structured logs to stderr so journald can capture them."""
+    level_name = os.environ.get("DCAGENT_HTTP_BRIDGE_LOG_LEVEL", "info").upper()
+    logging.basicConfig(
+        level=getattr(logging, level_name, logging.INFO),
+        stream=sys.stderr,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
 
 
 def main():
     global TOKEN, PORT, HOST, SOCKET_PATH, TOKEN_FILE
+    _configure_logging()
     parser = argparse.ArgumentParser(description="dcagent HTTP bridge")
     parser.add_argument("--host", default=HOST)
     parser.add_argument("--port", type=int, default=PORT)
@@ -320,7 +363,7 @@ def main():
 
     # Safety: never bind to a non-loopback address.
     if HOST not in ("127.0.0.1", "localhost", "::1"):
-        print("Refusing to bind to non-loopback address: {}".format(HOST), file=sys.stderr)
+        log.error("refusing to bind to non-loopback address: %s", HOST)
         sys.exit(2)
 
     # Expose globals for tests/overrides.
@@ -331,7 +374,7 @@ def main():
     globals()["TOKEN_FILE"] = TOKEN_FILE
 
     httpd = ThreadingHTTPServer((HOST, PORT), HAHandler)
-    print("dcagent HTTP bridge listening on {}:{} -> {}".format(HOST, PORT, SOCKET_PATH))
+    log.info("dcagent HTTP bridge listening on %s:%s -> %s", HOST, PORT, SOCKET_PATH)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
