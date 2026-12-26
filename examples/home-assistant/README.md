@@ -149,6 +149,10 @@ category (alerts) or per key (status) every 5 seconds.
 | `DCAGENT_HTTP_BRIDGE_TOKEN_FILE` | — | Bearer token file (mode 0600) |
 | `DCAGENT_HTTP_BRIDGE_TOKEN` | — | Inline bearer token (avoid; visible in `ps`) |
 | `DCAGENT_LISTEN_SOCKET` | `/run/dcagent/dcagent.sock` | dcagent socket path |
+| `DCAGENT_HTTP_BRIDGE_LOG_LEVEL` | `info` | Log level (`debug`, `info`, `warning`, `error`) |
+
+Authentication failures, invalid requests and socket write errors are logged to
+stderr, so they appear in `journalctl -u dcagent-http-bridge`.
 
 ## Security notes
 

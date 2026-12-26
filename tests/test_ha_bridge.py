@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import logging
 import threading
 import urllib.error
 import urllib.request
@@ -92,6 +93,25 @@ def test_auth_bad_token(server):
     payload = {"category": "ha-test", "message": "hi"}
     status, body = _req(httpd.server_port, "/alert", method="POST", data=payload, token="wrong")
     assert status == 401
+
+
+def test_auth_failure_is_logged(server, caplog):
+    httpd, mw, bridge = server
+    payload = {"category": "ha-test", "message": "hi"}
+    with caplog.at_level(logging.WARNING, logger="dcagent.http_bridge"):
+        status, _body = _req(httpd.server_port, "/alert", method="POST", data=payload, token="wrong")
+    assert status == 401
+    assert any("unauthorized" in record.getMessage().lower() for record in caplog.records)
+
+
+def test_socket_write_failure_is_logged(server, caplog, monkeypatch):
+    httpd, mw, bridge = server
+    monkeypatch.setattr(bridge, "write_socket", lambda *a, **k: False)
+    payload = {"category": "ha-test", "message": "hi"}
+    with caplog.at_level(logging.ERROR, logger="dcagent.http_bridge"):
+        status, _body = _req(httpd.server_port, "/alert", method="POST", data=payload)
+    assert status == 503
+    assert any("socket write" in record.getMessage().lower() for record in caplog.records)
 
 
 def test_alert_success(server):
