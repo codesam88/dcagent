@@ -4,7 +4,15 @@
 # in secrets.yaml:
 #   dcagent_token: "Bearer <bridge token>"
 #
-# One notifier per action: /alert uses a fixed category, /status a fixed key.
+# The notification title is sent as the alert category. The bridge lowercases
+# it, replaces whitespace with hyphens and strips characters outside
+# [a-z0-9_.:-], so "Water leak kitchen" becomes "water-leak-kitchen".
+#
+# Each notifier bakes in a dedup interval (seconds):
+#   dedup: "0"     send every notification (no repeat throttle)
+#   dedup: "3600"  re-send an unchanged alert at most once per hour
+# Omit dedup to use the dcagent default: identical repeats stay suppressed
+# until the message changes.
 notify:
   - name: dcagent_alert
     platform: rest
@@ -14,8 +22,21 @@ notify:
       Authorization: !secret dcagent_token
       Content-Type: application/json
     message_param_name: message
+    title_param_name: category
     data:
-      category: ha-alert
+      dedup: "0"
+
+  - name: dcagent_note1h
+    platform: rest
+    resource: http://127.0.0.1:8099/alert
+    method: POST_JSON
+    headers:
+      Authorization: !secret dcagent_token
+      Content-Type: application/json
+    message_param_name: message
+    title_param_name: category
+    data:
+      dedup: "3600"
 
   - name: dcagent_status
     platform: rest

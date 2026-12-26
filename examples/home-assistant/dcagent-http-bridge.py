@@ -23,8 +23,6 @@ import os
 import re
 import socket
 import sys
-import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
@@ -36,9 +34,14 @@ CATEGORY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
 MAX_LEN = 500
 MAX_KEY_LEN = 64
 MAX_BODY_BYTES = 8192
-MAX_RATE_KEYS = 1000
-RATE_LIMIT_SECONDS = 5.0
 SOCKET_TIMEOUT = 5.0
+
+# Used when a supplied category is empty or cannot be coerced into a valid one.
+DEFAULT_CATEGORY = "ha-alert"
+
+_DURATION_UNITS = {"s": 1.0, "m": 60.0, "h": 3600.0, "d": 86400.0}
+_DURATION_TOKEN_RE = re.compile(r"(\d+(?:\.\d+)?)\s*([smhd])")
+_DURATION_PLAIN_RE = re.compile(r"\d+(?:\.\d+)?")
 
 SOCKET_PATH = os.environ.get("DCAGENT_LISTEN_SOCKET", "/run/dcagent/dcagent.sock")
 HOST = os.environ.get("DCAGENT_HTTP_BRIDGE_HOST", "127.0.0.1")
@@ -55,35 +58,54 @@ def _read_token_file(path):
         return ""
 
 
-class RateLimiter:
-    def __init__(self, window=RATE_LIMIT_SECONDS, max_keys=MAX_RATE_KEYS):
-        self.window = window
-        self.max_keys = max_keys
-        self._last = {}
-        self._lock = threading.Lock()
+def parse_duration(value):
+    """Parse a duration such as '30s', '5m', '1h', '1h30m' or plain seconds.
 
-    def allow(self, key):
-        now = time.monotonic()
-        with self._lock:
-            last = self._last.get(key, 0.0)
-            if now - last < self.window:
-                return False
-            self._last[key] = now
-            if len(self._last) > self.max_keys:
-                # Evict the oldest half so a flood of distinct keys cannot
-                # grow the dict without bound.
-                for old in sorted(self._last, key=self._last.get)[: max(1, self.max_keys // 2)]:
-                    del self._last[old]
-            return True
-
-
-_RATE_LIMITER = RateLimiter()
-
-
-def valid_category(value):
+    Returns seconds as a float, or None when the value is invalid or negative.
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) if value >= 0 else None
     if not isinstance(value, str):
-        return False
-    return bool(CATEGORY_RE.match(value))
+        return None
+    text = value.strip().lower()
+    if not text:
+        return None
+    if _DURATION_PLAIN_RE.fullmatch(text):
+        return float(text)
+    total = 0.0
+    pos = 0
+    while pos < len(text):
+        match = _DURATION_TOKEN_RE.match(text, pos)
+        if not match:
+            return None
+        total += float(match.group(1)) * _DURATION_UNITS[match.group(2)]
+        pos = match.end()
+    return total
+
+
+def format_duration(seconds):
+    """Render seconds without a trailing '.0' for whole values."""
+    seconds = float(seconds)
+    return str(int(seconds)) if seconds.is_integer() else repr(seconds)
+
+
+def filter_category(value):
+    """Coerce arbitrary text (e.g. a notification title) into a valid category.
+
+    Lowercases, maps whitespace to hyphens, drops characters that are not
+    allowed, and truncates to 64 chars. Falls back to DEFAULT_CATEGORY when
+    nothing usable remains.
+    """
+    if not isinstance(value, str):
+        return DEFAULT_CATEGORY
+    value = value.strip().lower()
+    value = re.sub(r"\s+", "-", value)
+    value = re.sub(r"[^a-z0-9_.:-]", "", value)
+    value = value.lstrip("_.:-")
+    value = value[:64]
+    return value or DEFAULT_CATEGORY
 
 
 def valid_message(value):
@@ -259,25 +281,25 @@ class HAHandler(BaseHTTPRequestHandler):
                 log.warning("invalid JSON body to %s from %s", parsed.path, _client(self))
                 _json_response(self, 400, {"error": "invalid json"})
                 return
-            category = data.get("category", "")
+            category = filter_category(data.get("category", ""))
             message = data.get("message", "")
-            if not valid_category(category):
-                log.warning("invalid category in %s request from %s", parsed.path, _client(self))
-                _json_response(self, 400, {"error": "invalid category"})
-                return
             ok, message = valid_message(message)
             if not ok:
                 log.warning("invalid message in %s request from %s", parsed.path, _client(self))
                 _json_response(self, 400, {"error": "invalid message"})
                 return
-            if not _RATE_LIMITER.allow(category):
-                log.info("rate limited alert category %s from %s", category, _client(self))
-                _json_response(self, 429, {"error": "rate limited"})
-                return
+            option = ""
+            if data.get("dedup") is not None:
+                seconds = parse_duration(data.get("dedup"))
+                if seconds is None:
+                    log.warning("invalid dedup in %s request from %s", parsed.path, _client(self))
+                    _json_response(self, 400, {"error": "invalid dedup"})
+                    return
+                option = " --dedup={}".format(format_duration(seconds))
             if message == "":
-                line = "alert {}".format(category)
+                line = "alert{} {}".format(option, category)
             else:
-                line = "alert {} {}".format(category, message)
+                line = "alert{} {} {}".format(option, category, message)
             if not write_socket(SOCKET_PATH, line):
                 log.error(
                     "socket write to %s failed for %s from %s",
@@ -305,10 +327,6 @@ class HAHandler(BaseHTTPRequestHandler):
             if not ok:
                 log.warning("invalid status value in %s request from %s", parsed.path, _client(self))
                 _json_response(self, 400, {"error": "invalid value"})
-                return
-            if not _RATE_LIMITER.allow("status:" + key):
-                log.info("rate limited status key %s from %s", key, _client(self))
-                _json_response(self, 429, {"error": "rate limited"})
                 return
             line = "status {} {}".format(key, value)
             if not write_socket(SOCKET_PATH, line):

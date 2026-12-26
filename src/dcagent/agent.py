@@ -10,11 +10,13 @@ To use dcagent without the agent layer (bare event loop), run bot.main() directl
 
 import logging
 import os
+import re
 import socket
 import stat
 import struct
 import threading
 import time
+from collections import deque
 from datetime import datetime
 
 from deltachat2 import Bot, MsgData, Rpc, events
@@ -35,6 +37,173 @@ _last_selfstatus: dict[int, str] = {}
 _MAX_CONCURRENT_CONNECTIONS = 16
 _MAX_LINE_BYTES = 4096
 _MAX_COMMANDS_PER_CONNECTION = 64
+
+
+def _env_int(name, default):
+    try:
+        return int(os.environ.get(name, ""))
+    except (TypeError, ValueError):
+        return default
+
+
+def _env_float(name, default):
+    try:
+        return float(os.environ.get(name, ""))
+    except (TypeError, ValueError):
+        return default
+
+
+_DURATION_UNITS = {"s": 1.0, "m": 60.0, "h": 3600.0, "d": 86400.0}
+_DURATION_TOKEN_RE = re.compile(r"(\d+(?:\.\d+)?)\s*([smhd])")
+_DURATION_PLAIN_RE = re.compile(r"\d+(?:\.\d+)?")
+
+
+def parse_duration(value):
+    """Parse a duration such as '30s', '5m', '1h', '1h30m' or plain seconds.
+
+    Returns the duration in seconds, or None when the value is invalid or
+    negative.
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) if value >= 0 else None
+    if not isinstance(value, str):
+        return None
+    text = value.strip().lower()
+    if not text:
+        return None
+    if _DURATION_PLAIN_RE.fullmatch(text):
+        return float(text)
+    total = 0.0
+    pos = 0
+    while pos < len(text):
+        match = _DURATION_TOKEN_RE.match(text, pos)
+        if not match:
+            return None
+        total += float(match.group(1)) * _DURATION_UNITS[match.group(2)]
+        pos = match.end()
+    return total
+
+
+def format_duration(seconds):
+    """Render seconds without a trailing '.0' for whole values."""
+    seconds = float(seconds)
+    return str(int(seconds)) if seconds.is_integer() else repr(seconds)
+
+
+def _env_duration(name, default):
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    text = raw.strip().lower()
+    if text in ("", "inf", "infinity", "never", "none", "off"):
+        return float("inf")
+    seconds = parse_duration(raw)
+    return default if seconds is None else seconds
+
+
+# Alert handling defaults (see README "Handling of Alert Inputs").
+# ALERT_DEDUP is the per-category repeat interval in seconds. The default is
+# infinity: identical repeats stay suppressed until the message changes, which
+# is the historical behaviour. 0 disables the repeat throttle.
+ALERT_DEDUP = _env_duration("DCAGENT_ALERT_DEDUP", float("inf"))
+ALERT_MAX_PER_MINUTE = _env_int("DCAGENT_ALERT_MAX_PER_MINUTE", 20)
+ALERT_MAX_PER_HOUR = _env_int("DCAGENT_ALERT_MAX_PER_HOUR", 120)
+# Minimum interval between status updates for the same key.
+STATUS_DEDUP = _env_float("DCAGENT_STATUS_DEDUP", 60.0)
+
+
+class AlertState:
+    """Per-category alert memory plus global send rate limits.
+
+    `messages` remembers the last message per category so identical repeats can
+    be suppressed and recoveries can report the previous text. `sent_at` records
+    when a category last actually sent, and `history` feeds the global caps.
+    """
+
+    def __init__(self, dedup=None, max_per_minute=None, max_per_hour=None):
+        self.dedup = ALERT_DEDUP if dedup is None else dedup
+        self.max_per_minute = ALERT_MAX_PER_MINUTE if max_per_minute is None else max_per_minute
+        self.max_per_hour = ALERT_MAX_PER_HOUR if max_per_hour is None else max_per_hour
+        self.messages: dict[str, str] = {}
+        self.sent_at: dict[str, float] = {}
+        self.history: deque[float] = deque()
+
+    def evaluate(self, category, message, dedup, now):
+        """Decide whether to send an alert.
+
+        Returns (text, reason, new_message): `text` is None when suppressed and
+        `reason` explains why; `new_message` is the message to remember for the
+        category (None for the stateless "" bypass).
+        """
+        if category == "":
+            # Legacy bypass: always send verbatim, no per-category state.
+            if not self._within_limits(now):
+                return None, "global rate limit", None
+            return message, None, None
+
+        previous = self.messages.get(category, "")
+        if message == "" and previous != "":
+            text = f"{category}: recovered (was: {previous})"
+        elif message == "":
+            return None, "no state change", message
+        elif message != previous:
+            text = f"{category}: {message}"
+        elif dedup <= 0:
+            # Repeat throttle disabled: send identical repeats.
+            text = f"{category}: {message}"
+        else:
+            last_sent = self.sent_at.get(category, 0.0)
+            if now - last_sent < dedup:
+                return None, "deduplicated", message
+            text = f"{category}: {message}"
+
+        if not self._within_limits(now):
+            return None, "global rate limit", message
+        return text, None, message
+
+    def commit(self, category, message, now, sent):
+        """Remember a message; when sent, record the send time and history."""
+        if category == "":
+            if sent:
+                self._prune_history(now)
+                self.history.append(now)
+            return
+        self.messages[category] = message
+        if sent:
+            self.sent_at[category] = now
+            self._prune_history(now)
+            self.history.append(now)
+
+    def _within_limits(self, now):
+        self._prune_history(now)
+        if self.max_per_minute and sum(1 for t in self.history if now - t <= 60.0) >= self.max_per_minute:
+            return False
+        if self.max_per_hour and len(self.history) >= self.max_per_hour:
+            return False
+        return True
+
+    def _prune_history(self, now):
+        cutoff = now - 3600.0
+        while self.history and self.history[0] < cutoff:
+            self.history.popleft()
+
+
+class StatusState:
+    """Per-key minimum interval between status updates."""
+
+    def __init__(self, dedup=None):
+        self.dedup = STATUS_DEDUP if dedup is None else dedup
+        self.sent_at: dict[str, float] = {}
+
+    def allow(self, key, now):
+        if self.dedup <= 0:
+            return True
+        return now - self.sent_at.get(key, 0.0) >= self.dedup
+
+    def record(self, key, now):
+        self.sent_at[key] = now
 
 
 # ---------------------------------------------------------------------------
@@ -100,72 +269,80 @@ def _peer_allowed(conn: socket.socket, expected_uid: int | None = None) -> bool:
     return _peer_in_group(uid, gid)
 
 
-def _handle_alert_state(category: str, message: str, alert_map: dict[str, str]) -> str | None:
+def _parse_alert_args(args: str) -> tuple[str, str, float | None, str | None]:
+    """Parse `alert [--dedup=DURATION] <category> [message]`.
+
+    Returns (category, message, dedup, error). `dedup` is None when the option
+    is absent (the configured default applies) and 0 disables the repeat
+    throttle.
     """
-    Determine if alert should be sent based on state transition.
-
-    Returns formatted message to send (or None if nothing to send).
-    Does NOT update alert_map - caller must do that after sending.
-
-    Logic:
-    - category "": always send (bypass deduplication)
-    - message != previous: send new message
-    - message == "" and previous != "": send recovery message
-    - otherwise: send nothing
-    """
-    if category == "":
-        return message
-
-    prev_message = alert_map.get(category, "")
-
-    if message != prev_message:
-        if message == "" and prev_message != "":
-            return f"{category}: recovered (was: {prev_message})"
-        elif message != "":
-            return f"{category}: {message}"
-
-    return None
+    tokens = args.split()
+    dedup = None
+    while tokens and tokens[0].startswith("--"):
+        token = tokens.pop(0)
+        if token == "--dedup":
+            dedup = 0.0
+        elif token.startswith("--dedup="):
+            raw = token.split("=", 1)[1]
+            seconds = parse_duration(raw)
+            if seconds is None:
+                return "", "", None, f"error: invalid dedup duration {raw!r}"
+            dedup = seconds
+        else:
+            return "", "", None, f"error: unknown alert option {token!r}"
+    if not tokens:
+        return "", "", None, "error: alert command requires category"
+    category = tokens[0]
+    message = " ".join(tokens[1:])
+    return category, message, dedup, None
 
 
-def _socket_do_alert(args: str, accid: int, rpc: Rpc, alert_map: dict[str, str]) -> str:
-    """Handle alert command: parse category and message, apply state logic, send if needed."""
-    parts = args.split(None, 1)
-    if len(parts) < 1:
-        return "error: alert command requires category"
+def _socket_do_alert(args: str, accid: int, rpc: Rpc, alerts: AlertState) -> str:
+    """Handle alert command: parse options, apply dedup/limits, send if needed."""
+    category, message, dedup, error = _parse_alert_args(args)
+    if error:
+        return error
+    if dedup is None:
+        dedup = alerts.dedup
 
-    category = parts[0]
-    message = parts[1] if len(parts) > 1 else ""
-
-    message_to_send = _handle_alert_state(category, message, alert_map)
+    now = time.monotonic()
+    message_to_send, reason, new_message = alerts.evaluate(category, message, dedup, now)
 
     if message_to_send is None:
-        log.debug("Alert suppressed (no state change): category=%r, message=%r", category, message)
-        return "ok: alert suppressed (no state change)"
+        if new_message is not None:
+            alerts.commit(category, new_message, now, sent=False)
+        log.debug("Alert suppressed (%s): category=%r, message=%r", reason, category, message)
+        return f"ok: alert suppressed ({reason})"
 
     chat_ids = _bot._get_alert_chats(rpc, accid)
     if not chat_ids:
         return "error: no alert chats configured"
 
+    alerts.commit(category, new_message, now, sent=True)
     for chat_id in chat_ids:
         log.debug("Socket alert to channel %d: %r", chat_id, message_to_send[:80])
         rpc.send_msg(accid, chat_id, MsgData(text=message_to_send))
 
-    alert_map[category] = message
     return "ok: alert sent"
 
 
-def _socket_do_status(args: str, accid: int, rpc: Rpc, status_map: dict) -> str:
+def _socket_do_status(args: str, accid: int, rpc: Rpc, status_map: dict, status_state: StatusState) -> str:
     """Update status_map[key]=value and write space-joined values to selfstatus."""
     parts = args.split(None, 1)
     if len(parts) < 2:
         return "error: status command requires a key and value"
     key, value = parts
+    now = time.monotonic()
+    if not status_state.allow(key, now):
+        log.debug("Status update throttled for key %r", key)
+        return "ok: status throttled"
     status_map[key] = value
     selfstatus = " ".join(v for _, v in sorted(status_map.items()))
     log.debug("Socket status update: %s=%r -> selfstatus=%r", key, value, selfstatus)
     if _last_selfstatus.get(accid) != selfstatus:
         rpc.set_config(accid, "selfstatus", selfstatus)
         _last_selfstatus[accid] = selfstatus
+    status_state.record(key, now)
     return "ok: status updated"
 
 
@@ -185,21 +362,35 @@ def _socket_do_dcmsg(args: str, accid: int, rpc: Rpc) -> str:
         return f"error: dcmsg error: {exc}"
 
 
-def _socket_dispatch(line: str, accid: int, rpc: Rpc, status_map: dict, alert_map: dict) -> str:
+def _socket_dispatch(
+    line: str,
+    accid: int,
+    rpc: Rpc,
+    status_map: dict,
+    alerts: AlertState,
+    status_state: StatusState,
+) -> str:
     """Parse and dispatch a single socket line by its first word (command)."""
     cmd, _, args = line.partition(" ")
     args = args.strip()
     if cmd == "alert":
-        return _socket_do_alert(args, accid, rpc, alert_map)
+        return _socket_do_alert(args, accid, rpc, alerts)
     elif cmd == "status":
-        return _socket_do_status(args, accid, rpc, status_map)
+        return _socket_do_status(args, accid, rpc, status_map, status_state)
     elif cmd == "dcmsg" and _testmode:
         return _socket_do_dcmsg(args, accid, rpc)
     else:
         return f"error: unknown command {cmd!r}"
 
 
-def _handle_client(conn: socket.socket, accid: int, rpc: Rpc, status_map: dict, alert_map: dict) -> None:
+def _handle_client(
+    conn: socket.socket,
+    accid: int,
+    rpc: Rpc,
+    status_map: dict,
+    alerts: AlertState,
+    status_state: StatusState,
+) -> None:
     """Handle a single client connection, buffering input by newline."""
     buffer = b""
     command_count = 0
@@ -228,7 +419,7 @@ def _handle_client(conn: socket.socket, accid: int, rpc: Rpc, status_map: dict, 
                     conn.sendall(b"ok: goodbye\n")
                     return
                 try:
-                    response = _socket_dispatch(line, accid, rpc, status_map, alert_map)
+                    response = _socket_dispatch(line, accid, rpc, status_map, alerts, status_state)
                     conn.sendall((response + "\n").encode())
                 except Exception as exc:
                     log.exception("Error handling socket line %r: %s", line, exc)
@@ -248,17 +439,25 @@ def _handle_client_thread(
     accid: int,
     rpc: Rpc,
     status_map: dict,
-    alert_map: dict,
+    alerts: AlertState,
+    status_state: StatusState,
     semaphore: threading.Semaphore,
 ) -> None:
     """Run _handle_client and release the concurrency slot when finished."""
     try:
-        _handle_client(conn, accid, rpc, status_map, alert_map)
+        _handle_client(conn, accid, rpc, status_map, alerts, status_state)
     finally:
         semaphore.release()
 
 
-def _socket_listener_unix(path: str, accid: int, rpc: Rpc, status_map: dict, alert_map: dict) -> None:
+def _socket_listener_unix(
+    path: str,
+    accid: int,
+    rpc: Rpc,
+    status_map: dict,
+    alerts: AlertState,
+    status_state: StatusState,
+) -> None:
     """Blocking loop that accepts unix socket connections and handles clients."""
     _ensure_unix_socket(path)
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -290,7 +489,7 @@ def _socket_listener_unix(path: str, accid: int, rpc: Rpc, status_map: dict, ale
                 try:
                     threading.Thread(
                         target=_handle_client_thread,
-                        args=(conn, accid, rpc, status_map, alert_map, semaphore),
+                        args=(conn, accid, rpc, status_map, alerts, status_state, semaphore),
                         daemon=True,
                     ).start()
                 except Exception:
@@ -573,12 +772,13 @@ def run_bot(
     bot = Bot(rpc, hooks, logger=log)
 
     status_map: dict[str, str] = {}
-    alert_map: dict[str, str] = {}
+    alerts = AlertState()
+    status_state = StatusState()
 
     if listen_socket:
         threading.Thread(
             target=_socket_listener_unix,
-            args=(listen_socket, accid, rpc, status_map, alert_map),
+            args=(listen_socket, accid, rpc, status_map, alerts, status_state),
             name="socket-unix",
             daemon=True,
         ).start()

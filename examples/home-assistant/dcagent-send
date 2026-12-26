@@ -1,7 +1,7 @@
 #!/bin/sh
 # dcagent-send: sanitize and send a single alert/status line to the dcagent socket.
 # Usage:
-#   dcagent-send alert <category> [message]
+#   dcagent-send alert [--dedup=DURATION] <category> [message]
 #   dcagent-send status <key> <value>
 # Reads DCAGENT_LISTEN_SOCKET from environment (default /run/dcagent/dcagent.sock).
 # Requires netcat with Unix socket support (nc -U).
@@ -20,14 +20,31 @@ shift
 
 case "$cmd" in
     alert)
+        dedup=""
+        if [ "$#" -gt 0 ] && [ "${1#--dedup}" != "$1" ]; then
+            case "$1" in
+                --dedup=*)
+                    dedup="$1"
+                    ;;
+                --dedup)
+                    dedup="--dedup"
+                    ;;
+                *)
+                    echo "dcagent-send: invalid alert option '$1'" >&2
+                    exit 2
+                    ;;
+            esac
+            shift
+        fi
         if [ "$#" -lt 1 ]; then
             echo "dcagent-send: alert requires category" >&2
             exit 2
         fi
         category="$1"
         shift
-        # sanitize category
-        category=$(printf '%s' "$category" | tr -cd 'A-Za-z0-9_.:-' | cut -c1-64)
+        # sanitize category: lowercase, spaces to hyphens, keep allowed chars
+        category=$(printf '%s' "$category" | tr '[:upper:]' '[:lower:]' | tr ' ' '-' | tr -cd 'a-z0-9_.:-' | cut -c1-64)
+        category=$(printf '%s' "$category" | sed 's/^[_.:-]*//')
         if [ -z "$category" ]; then
             echo "dcagent-send: invalid category" >&2
             exit 2
@@ -35,10 +52,18 @@ case "$cmd" in
         message="$*"
         # strip newlines, truncate
         message=$(printf '%s' "$message" | tr '\n\r' '  ' | cut -c1-500)
-        if [ -n "$message" ]; then
-            line="alert $category $message"
+        if [ -n "$dedup" ]; then
+            if [ -n "$message" ]; then
+                line="alert $dedup $category $message"
+            else
+                line="alert $dedup $category"
+            fi
         else
-            line="alert $category"
+            if [ -n "$message" ]; then
+                line="alert $category $message"
+            else
+                line="alert $category"
+            fi
         fi
         ;;
     status)

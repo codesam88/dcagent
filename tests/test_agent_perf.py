@@ -3,6 +3,7 @@
 from unittest.mock import MagicMock
 
 import dcagent.agent as agent
+from dcagent.agent import StatusState
 from dcagent.bot import _add_admin_chat, _get_admin_chats, _invalidate_chat_cache
 
 
@@ -48,14 +49,16 @@ def test_add_admin_chat_invalidates_cache():
 def test_pipe_do_status_skips_unchanged():
     rpc = MagicMock()
     status_map = {}
-    agent._socket_do_status("cpu 45%", 1, rpc, status_map)
-    agent._socket_do_status("cpu 45%", 1, rpc, status_map)
+    status_state = StatusState(dedup=0.0)
+    agent._socket_do_status("cpu 45%", 1, rpc, status_map, status_state)
+    agent._socket_do_status("cpu 45%", 1, rpc, status_map, status_state)
     rpc.set_config.assert_called_once_with(1, "selfstatus", "45%")
 
 
 def test_pipe_do_status_writes_on_change():
     rpc = MagicMock()
     status_map = {}
-    agent._socket_do_status("cpu 45%", 1, rpc, status_map)
-    agent._socket_do_status("cpu 50%", 1, rpc, status_map)
+    status_state = StatusState(dedup=0.0)
+    agent._socket_do_status("cpu 45%", 1, rpc, status_map, status_state)
+    agent._socket_do_status("cpu 50%", 1, rpc, status_map, status_state)
     assert rpc.set_config.call_count == 2

@@ -10,11 +10,14 @@ from unittest.mock import MagicMock
 import pytest
 
 from dcagent.agent import (
-    _handle_alert_state,
+    AlertState,
+    StatusState,
     _handle_client,
+    _parse_alert_args,
     _peer_allowed,
     _peer_credentials,
     _socket_dispatch,
+    parse_duration,
 )
 from dcagent.bot import (
     AgentError,
@@ -146,68 +149,202 @@ def test_parser_log_file_default():
     assert args.log_file is None
 
 
-# _handle_alert_state
+# AlertState / dedup
 # ---------------------------------------------------------------------------
 
 
-def test_handle_alert_state_immediate_category():
+def test_alert_state_immediate_category():
     """Category "" always sends, bypasses deduplication."""
-    alert_map = {}
-    result = _handle_alert_state("", "urgent alert", alert_map)
-    assert result == "urgent alert"
+    alerts = AlertState()
+    text, reason, new_message = alerts.evaluate("", "urgent alert", 0.0, 1.0)
+    assert text == "urgent alert"
+    assert reason is None
+    assert new_message is None
+    alerts.commit("", None, 1.0, sent=True)
 
     # Second call with same message should still send
-    result = _handle_alert_state("", "urgent alert", alert_map)
-    assert result == "urgent alert"
+    text, reason, _ = alerts.evaluate("", "urgent alert", 0.0, 2.0)
+    assert text == "urgent alert"
 
 
-def test_handle_alert_state_first_alert():
+def test_alert_state_first_alert():
     """First non-empty message should be sent."""
-    alert_map = {}
-    result = _handle_alert_state("disk", "95% full", alert_map)
-    assert result == "disk: 95% full"
+    alerts = AlertState()
+    text, reason, new_message = alerts.evaluate("disk", "95% full", 0.0, 1.0)
+    assert text == "disk: 95% full"
+    assert reason is None
+    assert new_message == "95% full"
 
 
-def test_handle_alert_state_no_change():
-    """Same message should be suppressed."""
-    alert_map = {"disk": "95% full"}
-    result = _handle_alert_state("disk", "95% full", alert_map)
-    assert result is None
+def test_alert_state_no_change_default_suppresses():
+    """Same message should be suppressed when the default (infinite) throttle applies."""
+    alerts = AlertState()
+    alerts.messages["disk"] = "95% full"
+    text, reason, new_message = alerts.evaluate("disk", "95% full", float("inf"), 1.0)
+    assert text is None
+    assert reason == "deduplicated"
+    assert new_message == "95% full"
 
 
-def test_handle_alert_state_message_change():
-    """Different message should be sent."""
-    alert_map = {"disk": "95% full"}
-    result = _handle_alert_state("disk", "98% full", alert_map)
-    assert result == "disk: 98% full"
+def test_alert_state_repeat_throttle_allows_after_interval():
+    """Repeat throttle re-sends an unchanged message once the interval elapsed."""
+    alerts = AlertState()
+    alerts.messages["disk"] = "95% full"
+    alerts.sent_at["disk"] = 100.0
+    text, reason, _ = alerts.evaluate("disk", "95% full", 3600.0, 100.0 + 3599)
+    assert text is None
+    assert reason == "deduplicated"
+    text, reason, _ = alerts.evaluate("disk", "95% full", 3600.0, 100.0 + 3600)
+    assert text == "disk: 95% full"
 
 
-def test_handle_alert_state_recovery():
-    """Empty message after error should send recovery."""
-    alert_map = {"disk": "95% full"}
-    result = _handle_alert_state("disk", "", alert_map)
-    assert result == "disk: recovered (was: 95% full)"
+def test_alert_state_repeat_throttle_disabled_sends_repeats():
+    """dedup=0 sends identical repeats every time."""
+    alerts = AlertState()
+    alerts.messages["disk"] = "95% full"
+    alerts.sent_at["disk"] = 100.0
+    text, _, _ = alerts.evaluate("disk", "95% full", 0.0, 101.0)
+    assert text == "disk: 95% full"
 
 
-def test_handle_alert_state_recovery_already_sent():
+def test_alert_state_message_change_bypasses_throttle():
+    """A changed message sends immediately even inside the throttle window."""
+    alerts = AlertState()
+    alerts.messages["disk"] = "95% full"
+    alerts.sent_at["disk"] = 100.0
+    text, _, new_message = alerts.evaluate("disk", "98% full", 3600.0, 101.0)
+    assert text == "disk: 98% full"
+    assert new_message == "98% full"
+
+
+def test_alert_state_recovery():
+    """Empty message after error should send recovery, ignoring the throttle."""
+    alerts = AlertState()
+    alerts.messages["disk"] = "95% full"
+    alerts.sent_at["disk"] = 100.0
+    text, reason, new_message = alerts.evaluate("disk", "", 3600.0, 101.0)
+    assert text == "disk: recovered (was: 95% full)"
+    assert reason is None
+    assert new_message == ""
+
+
+def test_alert_state_recovery_already_sent():
     """Empty message when already empty should be suppressed."""
-    alert_map = {"disk": ""}
-    result = _handle_alert_state("disk", "", alert_map)
-    assert result is None
+    alerts = AlertState()
+    alerts.messages["disk"] = ""
+    text, reason, _ = alerts.evaluate("disk", "", 0.0, 1.0)
+    assert text is None
+    assert reason == "no state change"
 
 
-def test_handle_alert_state_first_empty():
+def test_alert_state_first_empty():
     """First empty message should be suppressed."""
-    alert_map = {}
-    result = _handle_alert_state("disk", "", alert_map)
-    assert result is None
+    alerts = AlertState()
+    text, reason, _ = alerts.evaluate("disk", "", 0.0, 1.0)
+    assert text is None
+    assert reason == "no state change"
 
 
-def test_handle_alert_state_alert_after_recovery():
+def test_alert_state_alert_after_recovery():
     """Alert after recovery should send normally."""
-    alert_map = {"disk": ""}
-    result = _handle_alert_state("disk", "92% full", alert_map)
-    assert result == "disk: 92% full"
+    alerts = AlertState()
+    alerts.messages["disk"] = ""
+    text, _, _ = alerts.evaluate("disk", "92% full", 0.0, 1.0)
+    assert text == "disk: 92% full"
+
+
+def test_alert_state_global_per_minute_cap():
+    alerts = AlertState(max_per_minute=2, max_per_hour=0)
+    assert alerts.evaluate("a", "m", 0.0, 1.0)[0] is not None
+    alerts.commit("a", "m", 1.0, sent=True)
+    assert alerts.evaluate("b", "m", 0.0, 2.0)[0] is not None
+    alerts.commit("b", "m", 2.0, sent=True)
+    text, reason, _ = alerts.evaluate("c", "m", 0.0, 3.0)
+    assert text is None
+    assert reason == "global rate limit"
+
+
+def test_alert_state_global_per_hour_cap():
+    alerts = AlertState(max_per_minute=0, max_per_hour=1)
+    assert alerts.evaluate("a", "m", 0.0, 1.0)[0] is not None
+    alerts.commit("a", "m", 1.0, sent=True)
+    text, reason, _ = alerts.evaluate("b", "m", 0.0, 61.0)
+    assert text is None
+    assert reason == "global rate limit"
+
+
+def test_alert_state_commit_records_send_time():
+    alerts = AlertState()
+    alerts.commit("disk", "95% full", 10.0, sent=True)
+    assert alerts.messages["disk"] == "95% full"
+    assert alerts.sent_at["disk"] == 10.0
+    assert list(alerts.history) == [10.0]
+
+
+def test_alert_state_suppressed_commit_keeps_send_time():
+    alerts = AlertState()
+    alerts.commit("disk", "95% full", 10.0, sent=True)
+    alerts.commit("disk", "96% full", 11.0, sent=False)
+    assert alerts.messages["disk"] == "96% full"
+    assert alerts.sent_at["disk"] == 10.0
+
+
+# parse_duration / format_duration
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (0, 0.0),
+        (30, 30.0),
+        ("30", 30.0),
+        ("30s", 30.0),
+        ("5m", 300.0),
+        ("1h", 3600.0),
+        ("1h30m", 5400.0),
+        ("1.5h", 5400.0),
+        ("2d", 172800.0),
+    ],
+)
+def test_parse_duration_valid(value, expected):
+    assert parse_duration(value) == expected
+
+
+@pytest.mark.parametrize("value", [None, "", "abc", "-5", "1x", True, [], {}])
+def test_parse_duration_invalid(value):
+    assert parse_duration(value) is None
+
+
+def test_parse_alert_args_plain():
+    assert _parse_alert_args("disk 95% full") == ("disk", "95% full", None, None)
+
+
+def test_parse_alert_args_dedup():
+    assert _parse_alert_args("--dedup=1h disk water") == ("disk", "water", 3600.0, None)
+
+
+def test_parse_alert_args_dedup_zero():
+    assert _parse_alert_args("--dedup=0 disk water") == ("disk", "water", 0.0, None)
+
+
+def test_parse_alert_args_dedup_without_value():
+    assert _parse_alert_args("--dedup disk water") == ("disk", "water", 0.0, None)
+
+
+def test_parse_alert_args_invalid_dedup():
+    category, message, dedup, error = _parse_alert_args("--dedup=nope disk water")
+    assert category == ""
+    assert error == "error: invalid dedup duration 'nope'"
+
+
+def test_parse_alert_args_unknown_option():
+    _, _, _, error = _parse_alert_args("--bogus disk water")
+    assert error == "error: unknown alert option '--bogus'"
+
+
+def test_parse_alert_args_missing_category():
+    assert _parse_alert_args("") == ("", "", None, "error: alert command requires category")
 
 
 # ---------------------------------------------------------------------------
@@ -344,14 +481,29 @@ def test_get_account_no_accounts_raises():
 # ---------------------------------------------------------------------------
 
 
+def _dispatch_state():
+    return AlertState(), StatusState()
+
+
+def _dispatch(line, rpc, status_map=None, alerts=None, status_state=None):
+    return _socket_dispatch(
+        line,
+        accid=1,
+        rpc=rpc,
+        status_map={} if status_map is None else status_map,
+        alerts=AlertState() if alerts is None else alerts,
+        status_state=StatusState() if status_state is None else status_state,
+    )
+
+
 def test_socket_dispatch_alert_success():
     """Socket alert dispatch should return ok response."""
     rpc = MagicMock()
     rpc.get_config.return_value = "42"
-    alert_map = {}
-    result = _socket_dispatch("alert disk 95% full", accid=1, rpc=rpc, status_map={}, alert_map=alert_map)
+    alerts, status_state = _dispatch_state()
+    result = _dispatch("alert disk 95% full", rpc, alerts=alerts, status_state=status_state)
     assert result == "ok: alert sent"
-    assert alert_map == {"disk": "95% full"}
+    assert alerts.messages == {"disk": "95% full"}
     rpc.send_msg.assert_called_once()
 
 
@@ -359,15 +511,35 @@ def test_socket_dispatch_alert_suppressed():
     """Repeated alert with no state change should be suppressed."""
     rpc = MagicMock()
     rpc.get_config.return_value = "42"
-    alert_map = {"disk": "95% full"}
-    result = _socket_dispatch("alert disk 95% full", accid=1, rpc=rpc, status_map={}, alert_map=alert_map)
-    assert result == "ok: alert suppressed (no state change)"
+    alerts, status_state = _dispatch_state()
+    alerts.messages["disk"] = "95% full"
+    result = _dispatch("alert disk 95% full", rpc, alerts=alerts, status_state=status_state)
+    assert result == "ok: alert suppressed (deduplicated)"
+    rpc.send_msg.assert_not_called()
+
+
+def test_socket_dispatch_alert_dedup_option():
+    """--dedup=0 sends an identical repeat."""
+    rpc = MagicMock()
+    rpc.get_config.return_value = "42"
+    alerts, status_state = _dispatch_state()
+    alerts.messages["disk"] = "95% full"
+    result = _dispatch("alert --dedup=0 disk 95% full", rpc, alerts=alerts, status_state=status_state)
+    assert result == "ok: alert sent"
+    rpc.send_msg.assert_called_once()
+
+
+def test_socket_dispatch_alert_invalid_dedup():
+    rpc = MagicMock()
+    alerts, status_state = _dispatch_state()
+    result = _dispatch("alert --dedup=nope disk 95%", rpc, alerts=alerts, status_state=status_state)
+    assert result == "error: invalid dedup duration 'nope'"
     rpc.send_msg.assert_not_called()
 
 
 def test_socket_dispatch_alert_no_category():
     """Socket alert without category should return error."""
-    result = _socket_dispatch("alert", accid=1, rpc=MagicMock(), status_map={}, alert_map={})
+    result = _dispatch("alert", MagicMock())
     assert result == "error: alert command requires category"
 
 
@@ -375,32 +547,52 @@ def test_socket_dispatch_alert_no_chats():
     """Socket alert without configured alert chats should return error."""
     rpc = MagicMock()
     rpc.get_config.return_value = None
-    alert_map = {}
-    result = _socket_dispatch("alert disk 95% full", accid=1, rpc=rpc, status_map={}, alert_map=alert_map)
+    alerts, status_state = _dispatch_state()
+    result = _dispatch("alert disk 95% full", rpc, alerts=alerts, status_state=status_state)
     assert result == "error: no alert chats configured"
-    assert alert_map == {}
+    assert alerts.messages == {}
     rpc.send_msg.assert_not_called()
 
 
-def test_socket_dispatch_status_success():
+def test_socket_dispatch_status_success(monkeypatch):
     """Socket status dispatch should return ok response."""
+    import dcagent.agent as agent
+
+    monkeypatch.setattr(agent, "_last_selfstatus", {})
     rpc = MagicMock()
     status_map = {}
-    result = _socket_dispatch("status cpu 45%", accid=1, rpc=rpc, status_map=status_map, alert_map={})
+    alerts, status_state = _dispatch_state()
+    result = _dispatch("status cpu 45%", rpc, status_map=status_map, alerts=alerts, status_state=status_state)
     assert result == "ok: status updated"
     assert status_map["cpu"] == "45%"
     rpc.set_config.assert_called_once_with(1, "selfstatus", "45%")
 
 
+def test_socket_dispatch_status_throttled(monkeypatch):
+    """Status updates for the same key are throttled by default."""
+    import dcagent.agent as agent
+
+    monkeypatch.setattr(agent, "_last_selfstatus", {})
+    rpc = MagicMock()
+    status_map = {}
+    alerts, status_state = _dispatch_state()
+    first = _dispatch("status cpu 45%", rpc, status_map=status_map, alerts=alerts, status_state=status_state)
+    second = _dispatch("status cpu 50%", rpc, status_map=status_map, alerts=alerts, status_state=status_state)
+    assert first == "ok: status updated"
+    assert second == "ok: status throttled"
+    assert status_map == {"cpu": "45%"}
+    rpc.set_config.assert_called_once()
+
+
 def test_socket_dispatch_status_missing_args():
     """Socket status without key and value should return error."""
-    result = _socket_dispatch("status", accid=1, rpc=MagicMock(), status_map={}, alert_map={})
+    result = _dispatch("status", MagicMock())
     assert result == "error: status command requires a key and value"
 
 
 def test_socket_dispatch_unknown_command():
     """Socket dispatch with unknown command should return error."""
-    result = _socket_dispatch("unknown test", accid=1, rpc=MagicMock(), status_map={}, alert_map={})
+    result = _dispatch("unknown test", MagicMock())
     assert result == "error: unknown command 'unknown'"
 
 
@@ -496,7 +688,7 @@ def test_socket_dispatch_dcmsg_requires_testmode():
     original_testmode = agent._testmode
     try:
         agent._testmode = False
-        result = _socket_dispatch("dcmsg hello", accid=1, rpc=rpc, status_map={}, alert_map={})
+        result = _dispatch("dcmsg hello", rpc=rpc)
         assert result == "error: unknown command 'dcmsg'"
     finally:
         agent._testmode = original_testmode
@@ -517,7 +709,7 @@ def test_socket_dispatch_dcmsg_with_testmode():
 
     try:
         agent._testmode = True
-        result = _socket_dispatch("dcmsg test message", accid=1, rpc=rpc, status_map={}, alert_map={})
+        result = _dispatch("dcmsg test message", rpc=rpc)
         assert result == "ok: sent to 2 admin chat(s)"
         # Verify send_msg was called for each admin chat
         assert rpc.send_msg.call_count == 2
@@ -534,7 +726,7 @@ def test_socket_dispatch_dcmsg_requires_message():
     original_testmode = agent._testmode
     try:
         agent._testmode = True
-        result = _socket_dispatch("dcmsg", accid=1, rpc=rpc, status_map={}, alert_map={})
+        result = _dispatch("dcmsg", rpc=rpc)
         assert result == "error: dcmsg requires a message"
     finally:
         agent._testmode = original_testmode
@@ -554,7 +746,7 @@ def test_socket_dispatch_dcmsg_no_admin_chats():
 
     try:
         agent._testmode = True
-        result = _socket_dispatch("dcmsg test", accid=1, rpc=rpc, status_map={}, alert_map={})
+        result = _dispatch("dcmsg test", rpc=rpc)
         assert result == "error: no admin chats configured"
     finally:
         bot._get_admin_chats = original_get_admin_chats
@@ -704,21 +896,21 @@ def test_peer_allowed_rejects_when_credentials_unavailable():
 
 def test_handle_client_rejects_overlong_line():
     conn = _FakeSocket([b"x" * 5000 + b"\n"])
-    _handle_client(conn, 1, MagicMock(), {}, {})
+    _handle_client(conn, 1, MagicMock(), {}, AlertState(), StatusState())
     assert conn.closed
     assert conn.sent == [b"error: line too long\n"]
 
 
 def test_handle_client_rejects_overlong_unterminated_line():
     conn = _FakeSocket([b"x" * 5000])
-    _handle_client(conn, 1, MagicMock(), {}, {})
+    _handle_client(conn, 1, MagicMock(), {}, AlertState(), StatusState())
     assert conn.closed
     assert conn.sent == [b"error: line too long\n"]
 
 
 def test_handle_client_limits_commands_per_connection():
     conn = _FakeSocket([b"unknown x\n" * 65])
-    _handle_client(conn, 1, MagicMock(), {}, {})
+    _handle_client(conn, 1, MagicMock(), {}, AlertState(), StatusState())
     assert conn.closed
     assert len(conn.sent) == 65
     assert conn.sent[-1] == b"error: too many commands\n"
@@ -726,7 +918,7 @@ def test_handle_client_limits_commands_per_connection():
 
 def test_handle_client_processes_lines_and_quit():
     conn = _FakeSocket([b"unknown x\nquit\n"])
-    _handle_client(conn, 1, MagicMock(), {}, {})
+    _handle_client(conn, 1, MagicMock(), {}, AlertState(), StatusState())
     assert conn.closed
     assert conn.sent == [b"error: unknown command 'unknown'\n", b"ok: goodbye\n"]
 
