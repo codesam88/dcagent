@@ -3,7 +3,7 @@ Version: @VERSION@
 Architecture: @ARCH@
 Standards-Version: 4.6.2
 Maintainer: codesam <tedsamhain@gmail.com>
-Depends: python3 (>= 3.12)
+Depends: python3 (>= 3.12), cron, netcat-openbsd
 Recommends: systemd
 Section: net
 Priority: optional

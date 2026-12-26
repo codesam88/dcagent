@@ -44,6 +44,36 @@ run() {
     echo
 }
 
+# Install the default crontab unless the user modified the existing one. A
+# stored copy of the last installed default lets us update an unmodified
+# crontab on re-run while preserving local changes.
+install_default_crontab() {
+    local default_file="$1"
+    local installed_file="/etc/dcagent/crontab.installed"
+    local current=""
+    if ! current=$(crontab -u "$DCAGENT_USER" -l 2>/dev/null); then
+        current=""
+    fi
+    if [[ -z "$current" ]]; then
+        run crontab -u "$DCAGENT_USER" "$default_file"
+        cp "$default_file" "$installed_file"
+        return
+    fi
+    if [[ "$current" == "$(cat "$default_file")" ]]; then
+        cp "$default_file" "$installed_file"
+        echo "Crontab for $DCAGENT_USER already matches the default; leaving it unchanged."
+        return
+    fi
+    if [[ -f "$installed_file" && "$current" == "$(cat "$installed_file")" ]]; then
+        run crontab -u "$DCAGENT_USER" "$default_file"
+        cp "$default_file" "$installed_file"
+        echo "Updated default crontab for $DCAGENT_USER."
+        return
+    fi
+    echo "WARNING: crontab for $DCAGENT_USER differs from the default; not overwriting." >&2
+    echo "         Compare $default_file with 'crontab -u $DCAGENT_USER -l'." >&2
+}
+
 # Uninstall
 if $UNINSTALL; then
     echo "dcagent uninstall"
@@ -138,6 +168,12 @@ if ! id "$DCAGENT_USER" &>/dev/null; then
         --shell /usr/sbin/nologin "$DCAGENT_USER"
 fi
 
+# crontab is SGID crontab and the service runs with NoNewPrivileges, so the
+# dcagent user needs the crontab group to read its own crontab.
+if getent group crontab >/dev/null 2>&1 && ! id -nG "$DCAGENT_USER" | grep -qx crontab; then
+    run usermod -aG crontab "$DCAGENT_USER"
+fi
+
 # The unit is a template: @BINDIR@ becomes /usr/local for manual installs.
 echo "Rendering $SERVICE_DEST from dcagent.service.in (bindir /usr/local)"
 sed "s|@BINDIR@|/usr/local|g" "$SCRIPTDIR/dcagent.service.in" > "$SERVICE_DEST"
@@ -173,13 +209,9 @@ fi
 
 
 
-# Install example crontab into dcagent user's crontab (unless one already exists)
+# Install example crontab into dcagent user's crontab (unless it was modified)
 if [[ -f "$SCRIPTDIR/dcagent.crontab" ]]; then
-    if ! crontab -u "$DCAGENT_USER" -l &>/dev/null; then
-        run crontab -u "$DCAGENT_USER" "$SCRIPTDIR/dcagent.crontab"
-    else
-        echo "Skipping crontab installation for $DCAGENT_USER — crontab already exists"
-    fi
+    install_default_crontab "$SCRIPTDIR/dcagent.crontab"
 fi
 
 # If /etc/cron.allow exists, ensure the dcagent user is permitted to run per-user cron jobs.
