@@ -77,14 +77,15 @@ cp "$ROOT/examples/systemd/dcagent.crontab" "$STAGE/usr/share/dcagent/dcagent.cr
 chmod 644 "$STAGE/usr/share/dcagent/dcagent.crontab"
 
 # Example root action scripts (not scheduled by dcagent; the admin wires them
-# into a root cron job).
+# into a root cron job). Shipped under /usr/share and deployed to
+# /etc/dcagent/root-actions by postinst, so they are not package files in /etc.
 if [ -d "$ROOT/examples/root-actions" ]; then
-    install -d "$STAGE/etc/dcagent/root-actions"
+    install -d "$STAGE/usr/share/dcagent/root-actions"
     for f in "$ROOT/examples/root-actions"/*; do
         base=$(basename "$f")
         case "$base" in
-            *.md) install -m 644 "$f" "$STAGE/etc/dcagent/root-actions/$base" ;;
-            *)    install -m 755 "$f" "$STAGE/etc/dcagent/root-actions/$base" ;;
+            *.md) install -m 644 "$f" "$STAGE/usr/share/dcagent/root-actions/$base" ;;
+            *)    install -m 755 "$f" "$STAGE/usr/share/dcagent/root-actions/$base" ;;
         esac
     done
 fi

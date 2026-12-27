@@ -46,6 +46,24 @@ install_crontab() {
     return 0
 }
 
+ROOT_ACTIONS_SRC=/usr/share/dcagent/root-actions
+ROOT_ACTIONS_DEST=/etc/dcagent/root-actions
+
+# Deploy the example root action scripts into /etc/dcagent/root-actions/ if they
+# are not already present. Admins copy/link/call them from their own root cron
+# jobs; dcagent does not schedule them.
+install_root_actions() {
+    [ -d "$ROOT_ACTIONS_SRC" ] || return 0
+    install -d "$ROOT_ACTIONS_DEST"
+    for f in "$ROOT_ACTIONS_SRC"/*; do
+        [ -e "$f" ] || continue
+        base=$(basename "$f")
+        if [ ! -e "$ROOT_ACTIONS_DEST/$base" ]; then
+            cp -p "$f" "$ROOT_ACTIONS_DEST/$base"
+        fi
+    done
+}
+
 case "$1" in
     configure)
         if ! id dcagent >/dev/null 2>&1; then
@@ -68,6 +86,7 @@ case "$1" in
             /etc/dcagent/cron/monthly.d \
             /etc/dcagent/cron/yearly.d
         install_crontab
+        install_root_actions
 
         # Provision an HTTP bridge token on first install.
         bridge_token=/etc/dcagent/dcagent-http-bridge.token
