@@ -13,6 +13,7 @@ GITHUB_API="https://api.github.com/repos/codesam88/dcagent/releases?per_page=1"
 SCRIPTDIR="$(cd "$(dirname "$0")" && pwd)"
 INSTALL_BIN=/usr/local/bin/dcagent
 RUN_ACTIONS_BIN=/usr/local/bin/dcagent-run-actions
+SEND_BIN=/usr/local/bin/dcagent-send
 SERVICE_DEST=/etc/systemd/system/dcagent.service
 DEFAULT_DEST=/etc/default/dcagent
 CONF_DEST=/etc/dcagent/dcagent.conf
@@ -162,6 +163,7 @@ fi
 
 run install -m 755 "$PYZ" "$INSTALL_BIN"
 run install -m 755 "$SCRIPTDIR/../../scripts/dcagent-run-actions" "$RUN_ACTIONS_BIN"
+run install -m 755 "$SCRIPTDIR/dcagent-send" "$SEND_BIN"
 
 if ! id "$DCAGENT_USER" &>/dev/null; then
     run useradd --system --user-group --home-dir "$DCAGENT_HOME" --create-home \

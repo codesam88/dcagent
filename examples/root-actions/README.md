@@ -7,7 +7,7 @@ scheduled by dcagent.
 Wire them into your own root cron jobs, e.g. under `/etc/cron.d/`:
 
 ```cron
-0 * * * * root /etc/dcagent/root-actions/security-updates-alert | nc -UN /run/dcagent/dcagent.sock
+0 * * * * root /etc/dcagent/root-actions/security-updates-alert | dcagent-send
 ```
 
 The dcagent agent accepts messages on its socket from root, so the output can
