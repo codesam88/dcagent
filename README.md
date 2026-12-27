@@ -363,8 +363,18 @@ given interval by creating a symlink into the desired cron interval directory,
 for example:
 
 ```bash
-ln -s "$DCAGENT_CONFIG_PATH/actions/security-updates-alert" "$DCAGENT_CONFIG_PATH/cron/hourly.d/"
+ln -s "$DCAGENT_CONFIG_PATH/actions/disk-space-alert" "$DCAGENT_CONFIG_PATH/cron/hourly.d/"
 ```
+
+Scripts that need root (for example, `security-updates-alert`, which refreshes
+the apt cache) are installed under `$DCAGENT_CONFIG_PATH/root-actions/`. They
+are not scheduled by dcagent; wire them into a root cron job yourself, e.g.:
+
+```cron
+0 * * * * root /etc/dcagent/root-actions/security-updates-alert | nc -UN /run/dcagent/dcagent.sock
+```
+
+See `examples/root-actions/README.md`.
 
 Action scripts should write single-line commands to stdout:
 

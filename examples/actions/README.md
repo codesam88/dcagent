@@ -23,6 +23,11 @@ caller (scheduler) redirects these outputs to a socket exposed by dcagent.
   into the desired cron interval directory under `$DCAGENT_CONFIG_PATH/cron` (e.g.
   `/etc/dcagent/cron/hourly.d/`).
 
+- Privileged actions: scripts that need root live in `../root-actions/` and
+  are installed under `$DCAGENT_CONFIG_PATH/root-actions/`. dcagent does not
+  schedule them; the administrator wires them into a root cron job (e.g.
+  `/etc/cron.d/`).
+
 - Dependencies: scripts should declare external dependencies at the top (e.g.
   `lm-sensors` for temperature checks or `distro-info` for release reporting)
   and print a helpful error to stderr if a dependency is missing.
@@ -101,12 +106,9 @@ Configure via environment variables or `$DCAGENT_CONFIG_PATH/conf.d/systemd-fail
 
 ### Pending security updates (apt)
 
-`security-updates-alert` checks for pending security updates using
-`apt-get -s dist-upgrade` and reports them as a single alert plus a status
-entry (`status 10_updates`). Configure via environment variables or
-`$DCAGENT_CONFIG_PATH/conf.d/security-updates-alert.conf`. Uses the existing apt cache —
-run `apt-get update` beforehand (e.g. in the same cron job) to keep results current.
-Override the emitted status key with `SECURITY_UPDATES_ALERT_STATUS_KEY`.
+`security-updates-alert` needs root (it refreshes the apt cache), so it lives
+in [`../root-actions/`](../root-actions/) rather than here. It is not scheduled
+by dcagent; wire it into a root cron job under `/etc/cron.d/`.
 
 ### Distribution release info
 

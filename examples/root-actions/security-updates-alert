@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 #
 # security-updates-alert — report pending security updates via apt.
+#
+# This is a ROOT action (it refreshes the apt cache). It is installed under
+# /etc/dcagent/root-actions/ and is NOT scheduled by dcagent; wire it into a
+# root cron job, e.g. /etc/cron.d/:
+#   0 * * * * root /etc/dcagent/root-actions/security-updates-alert | nc -UN /run/dcagent/dcagent.sock
+#
 # Sends an alert listing all security packages and a status summary.
 #   alert security-updates N security update(s) available: pkg1, pkg2, ...
 #   status ${SECURITY_UPDATES_ALERT_STATUS_KEY:-10_updates} N security update(s) pending   (or: up to date)
 #
-# Send the output to the dcagent socket via netcat:
-#   security-updates-alert | nc -U $DCAGENT_LISTEN_SOCKET
-#
-# NOTE: Uses the existing apt cache — run `apt-get update` beforehand
-# (e.g. via a systemd timer or cron) to keep results current.
-#
-# Usage:
-#   Run from cron or a systemd timer, e.g. every hour:
-#     0 * * * * root apt-get -qq update && /usr/local/lib/dcagent/examples/actions/security-updates-alert | nc -U $DCAGENT_LISTEN_SOCKET
+# Configuration (environment variables or $DCAGENT_CONFIG_PATH/conf.d/security-updates-alert.conf):
+#   APT_UPDATE    Refresh the apt cache first with `apt-get update` (0/1, default: 1)
+#   SECURITY_UPDATES_ALERT_STATUS_KEY   Status key (default: 10_updates)
 
 set -euo pipefail
 
@@ -27,6 +27,11 @@ SCRIPT_NAME="${0##*/}"
 ACTION_CONFIG_FILE="$DCAGENT_CONFIG_PATH/conf.d/$SCRIPT_NAME.conf"
 # shellcheck source=/dev/null
 [[ -f "$ACTION_CONFIG_FILE" ]] && source "$ACTION_CONFIG_FILE"
+
+# ── Refresh the apt cache (root) ───────────────────────────────────────────────
+if [[ "${APT_UPDATE:-1}" == "1" ]]; then
+    apt-get -qq update >/dev/null || echo "security-updates-alert: apt-get update failed" >&2
+fi
 
 # ── Discover pending security updates ────────────────────────────────────────
 
