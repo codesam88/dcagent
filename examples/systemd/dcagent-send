@@ -1,0 +1,100 @@
+#!/bin/sh
+# dcagent-send: send alert/status commands to the dcagent socket.
+#
+# With arguments, sends a single alert/status command:
+#   dcagent-send alert [--dedup=DURATION] <category> [message]
+#   dcagent-send status <key> <value>
+#
+# Without arguments, reads alert/status lines from stdin and forwards them
+# verbatim. This is the mode used by cron pipelines, e.g. root actions:
+#   /etc/dcagent/root-actions/security-updates-alert | dcagent-send
+#
+# Socket resolution: $DCAGENT_LISTEN_SOCKET, then DCAGENT_LISTEN_SOCKET from
+# /etc/dcagent/dcagent.conf, then /run/dcagent/dcagent.sock.
+
+set -eu
+
+SOCKET="${DCAGENT_LISTEN_SOCKET:-}"
+if [ -z "$SOCKET" ] && [ -f /etc/dcagent/dcagent.conf ]; then
+    # shellcheck disable=SC1091
+    SOCKET="$(. /etc/dcagent/dcagent.conf 2>/dev/null && printf '%s' "${DCAGENT_LISTEN_SOCKET:-}")"
+fi
+SOCKET="${SOCKET:-/run/dcagent/dcagent.sock}"
+
+send_line() {
+    printf '%s\nquit\n' "$1" | nc -U "$SOCKET" >/dev/null
+}
+
+if [ "$#" -gt 0 ]; then
+    cmd="$1"
+    shift
+    case "$cmd" in
+        alert)
+            dedup=""
+            if [ "$#" -gt 0 ] && [ "${1#--dedup}" != "$1" ]; then
+                case "$1" in
+                    --dedup=*) dedup="$1" ;;
+                    --dedup) dedup="--dedup" ;;
+                    *)
+                        echo "dcagent-send: invalid alert option '$1'" >&2
+                        exit 2
+                        ;;
+                esac
+                shift
+            fi
+            if [ "$#" -lt 1 ]; then
+                echo "dcagent-send: alert requires category" >&2
+                exit 2
+            fi
+            category="$1"
+            shift
+            # sanitize category: lowercase, spaces to hyphens, keep allowed chars
+            category=$(printf '%s' "$category" | tr '[:upper:]' '[:lower:]' | tr ' ' '-' | tr -cd 'a-z0-9_.:-' | cut -c1-64)
+            category=$(printf '%s' "$category" | sed 's/^[_.:-]*//')
+            if [ -z "$category" ]; then
+                echo "dcagent-send: invalid category" >&2
+                exit 2
+            fi
+            message="$*"
+            # strip newlines, truncate
+            message=$(printf '%s' "$message" | tr '\n\r' '  ' | cut -c1-500)
+            if [ -n "$dedup" ]; then
+                if [ -n "$message" ]; then
+                    line="alert $dedup $category $message"
+                else
+                    line="alert $dedup $category"
+                fi
+            else
+                if [ -n "$message" ]; then
+                    line="alert $category $message"
+                else
+                    line="alert $category"
+                fi
+            fi
+            ;;
+        status)
+            if [ "$#" -lt 2 ]; then
+                echo "dcagent-send: status requires key and value" >&2
+                exit 2
+            fi
+            key="$1"
+            shift
+            key=$(printf '%s' "$key" | tr -d '[:space:]' | cut -c1-64)
+            if [ -z "$key" ]; then
+                echo "dcagent-send: invalid key" >&2
+                exit 2
+            fi
+            value="$*"
+            value=$(printf '%s' "$value" | tr '\n\r' '  ' | cut -c1-500)
+            line="status $key $value"
+            ;;
+        *)
+            echo "dcagent-send: unknown command $cmd" >&2
+            exit 2
+            ;;
+    esac
+    send_line "$line"
+else
+    # stdin mode: forward the stream verbatim, then close the connection
+    { cat; printf 'quit\n'; } | nc -U "$SOCKET" >/dev/null
+fi

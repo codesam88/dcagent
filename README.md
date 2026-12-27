@@ -68,16 +68,24 @@ after EOF, or append `quit` for other netcat implementations.
 
 ### Sending from scripts
 
-`dcagent-send` (example in `examples/home-assistant/`; not installed by the
-package) sanitizes and sends a single command:
+`dcagent-send` is installed by the package (`/usr/bin/dcagent-send`) and sends
+alert/status commands to the bot. With arguments it sends a single command:
 
 ```bash
 dcagent-send alert [--dedup=DURATION] <category> [message]
 dcagent-send status <key> <value>
 ```
 
-It reads `DCAGENT_LISTEN_SOCKET` (default `/run/dcagent/dcagent.sock`) and
-requires netcat with Unix socket support (`nc -U`).
+Without arguments it forwards stdin verbatim, which is how cron pipelines feed
+the bot:
+
+```bash
+/etc/dcagent/root-actions/security-updates-alert | dcagent-send
+```
+
+It resolves the socket from `$DCAGENT_LISTEN_SOCKET`, then
+`/etc/dcagent/dcagent.conf`, then `/run/dcagent/dcagent.sock`, and requires
+netcat with Unix socket support (`nc -U`).
 
 ## Requirements
 
@@ -371,7 +379,7 @@ the apt cache) are installed under `$DCAGENT_CONFIG_PATH/root-actions/`. They
 are not scheduled by dcagent; wire them into a root cron job yourself, e.g.:
 
 ```cron
-0 * * * * root /etc/dcagent/root-actions/security-updates-alert | nc -UN /run/dcagent/dcagent.sock
+0 * * * * root /etc/dcagent/root-actions/security-updates-alert | dcagent-send
 ```
 
 See `examples/root-actions/README.md`.
@@ -410,7 +418,7 @@ To grant another user access, add it to the `dcagent` group (the socket is
 sudo usermod -aG dcagent <user>
 ```
 
-That user can then run `dcagent-send` or `nc -U`. The bot also verifies the
+That user can then run `dcagent-send` or `nc -UN`. The bot also verifies the
 peer via `SO_PEERCRED` (owner, root, or `dcagent` group member, primary or
 supplementary). Keep the group restricted to trusted monitoring users.
 
