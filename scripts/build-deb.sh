@@ -74,6 +74,19 @@ chmod 644 "$STAGE/etc/default/dcagent"
 cp "$ROOT/examples/systemd/dcagent.crontab" "$STAGE/usr/share/dcagent/dcagent.crontab"
 chmod 644 "$STAGE/usr/share/dcagent/dcagent.crontab"
 
+# Example root action scripts (not scheduled by dcagent; the admin wires them
+# into a root cron job).
+if [ -d "$ROOT/examples/root-actions" ]; then
+    install -d "$STAGE/etc/dcagent/root-actions"
+    for f in "$ROOT/examples/root-actions"/*; do
+        base=$(basename "$f")
+        case "$base" in
+            *.md) install -m 644 "$f" "$STAGE/etc/dcagent/root-actions/$base" ;;
+            *)    install -m 755 "$f" "$STAGE/etc/dcagent/root-actions/$base" ;;
+        esac
+    done
+fi
+
 # The unit is a template: @BINDIR@ becomes /usr for the package.
 sed "s|@BINDIR@|/usr|g" \
     "$ROOT/examples/systemd/dcagent.service.in" > "$STAGE/usr/lib/systemd/system/dcagent.service"
