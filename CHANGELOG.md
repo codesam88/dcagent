@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0-rc6] - 2026-12-27
+
+### Added
+- `root-actions/` staging area for privileged example scripts (`security-updates-alert`), deployed to `/etc/dcagent/root-actions/` for admins to wire into their own root cron jobs.
+- Packaged `dcagent-send` (`/usr/bin/dcagent-send`) with stdin streaming for cron pipelines; the socket is resolved from `$DCAGENT_LISTEN_SOCKET`, `dcagent.conf`, or `/run/dcagent/dcagent.sock`.
+
+### Changed
+- The deb ships example root actions under `/usr/share/dcagent/root-actions/` and deploys them via `postinst`.
+
+## [0.2.0-rc5] - 2026-12-27
+
+### Added
+- The package/helper installs a default crontab for the `dcagent` user (preserving an existing, unmodified one) and creates the `cron/*.d` action directories.
+- The installer adds the `dcagent` user to the `crontab` group so `crontab -l` works under the service's `NoNewPrivileges` setting.
+
+### Changed
+- Socket examples and the default crontab use `nc -UN` so the connection closes after EOF instead of hanging.
+- The deb now depends on `cron` and `netcat-openbsd`.
+
 ## [0.2.0-rc4] - 2026-12-26
 
 ### Added
