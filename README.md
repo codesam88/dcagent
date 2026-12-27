@@ -359,7 +359,7 @@ Key settings:
 ### Action scripts
 
 Action scripts live under `$DCAGENT_CONFIG_PATH/actions` and can read optional per-script config from `$DCAGENT_CONFIG_PATH/conf.d/`.
-`dcagent-run-actions` batch-runs the dcagent user's crontab and is used by the service to refresh alerts and status on startup.
+`dcagent-run-actions` batch-runs the dcagent user's crontab and is used by the service to refresh alerts and status on startup. It waits for the agent socket to be ready first, so startup actions don't fail while the service is still binding it.
 The installer adds the `dcagent` user to the `crontab` group (so `crontab -l` works under the
 service's `NoNewPrivileges` setting) and installs a default crontab if none exists; an existing
 crontab that differs from the default is left untouched.

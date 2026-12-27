@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Batch-run the dcagent user crontab once, executing each cron command in order."""
+"""Batch-run the dcagent user crontab once, executing each cron command in order.
+
+The agent socket is waited for first: ExecStartPost can run before the service
+has bound it, and a pipeline that cannot connect makes the cron scripts die of
+SIGPIPE.
+"""
 
 from __future__ import annotations
 
@@ -8,10 +13,14 @@ import getpass
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
+import time
 
 CRONTAB_BIN = os.environ.get("CRONTAB_BIN") or shutil.which("crontab")
+DEFAULT_LISTEN_SOCKET = "/run/dcagent/dcagent.sock"
+SOCKET_TIMEOUT = 30.0
 
 
 def _split_cron_command(command: str) -> tuple[str, str]:
@@ -54,6 +63,50 @@ def _list_crontab() -> list[str]:
         print(f"dcagent-run-actions: crontab -l failed: {stderr}", file=sys.stderr)
         return []
     return result.stdout.splitlines()
+
+
+def _unquote(value: str) -> str:
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'"}:
+        return value[1:-1]
+    return value
+
+
+def _find_listen_socket(lines: list[str], env: dict[str, str]) -> str:
+    """Resolve the agent socket from the crontab, env, conf, then default."""
+    pattern = re.compile(r"^DCAGENT_LISTEN_SOCKET\s*=\s*(.*)$")
+    for raw in lines:
+        match = pattern.match(raw.strip())
+        if match:
+            return _unquote(match.group(1))
+    if env.get("DCAGENT_LISTEN_SOCKET"):
+        return env["DCAGENT_LISTEN_SOCKET"]
+    try:
+        with open("/etc/dcagent/dcagent.conf", encoding="utf-8") as handle:
+            for raw in handle:
+                match = pattern.match(raw.strip())
+                if match:
+                    return _unquote(match.group(1))
+    except OSError:
+        pass
+    return DEFAULT_LISTEN_SOCKET
+
+
+def _wait_for_socket(path: str, timeout: float = SOCKET_TIMEOUT) -> bool:
+    """Block until the agent socket accepts a connection, or the timeout expires."""
+    deadline = time.monotonic() + timeout
+    while True:
+        probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        probe.settimeout(1.0)
+        try:
+            probe.connect(path)
+            return True
+        except OSError:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.5)
+        finally:
+            probe.close()
 
 
 def _log(message: str, args: argparse.Namespace) -> None:
@@ -102,6 +155,18 @@ def main(argv: list[str] | None = None) -> int:
 
     env = os.environ.copy()
     lines = _list_crontab()
+
+    # ExecStartPost runs as soon as the service process starts, which can be
+    # before the agent has bound its socket. Wait for it so the pipelines
+    # below don't fail with SIGPIPE when netcat cannot connect.
+    socket_path = _find_listen_socket(lines, env)
+    if not _wait_for_socket(socket_path):
+        print(
+            f"dcagent-run-actions: socket {socket_path} not ready after "
+            f"{SOCKET_TIMEOUT:.0f}s; skipping startup actions",
+            file=sys.stderr,
+        )
+        return 0
 
     for raw in lines:
         line = raw.strip()
