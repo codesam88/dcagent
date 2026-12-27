@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0-rc7] - 2026-12-27
+
+### Fixed
+- `dcagent-run-actions` now waits for the agent socket at startup, so action scripts no longer die of SIGPIPE when `ExecStartPost` runs before the socket is bound.
+
 ## [0.2.0-rc6] - 2026-12-27
 
 ### Added
