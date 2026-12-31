@@ -1,9 +1,12 @@
 """Unit tests for agent.py, bot.py and heartbeat.py."""
 
+import io
 import os
 import pwd
+import re
 import socket
 import struct
+import sys
 import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -21,6 +24,7 @@ from dcagent.agent import (
     parse_duration,
 )
 from dcagent.bot import (
+    _CHAT_LIST_CACHE,
     AgentError,
     _add_admin_chat,
     _add_alert_chat,
@@ -31,6 +35,12 @@ from dcagent.bot import (
     _get_alert_chats,
     _get_or_create_admin_chat,
     _get_or_create_alert_chat,
+    _print_invite_link,
+    _qr_inverted,
+    _render_qr_tty,
+    do_admin,
+    do_alert,
+    do_heartbeat,
     do_serve,
 )
 
@@ -1032,3 +1042,250 @@ def test_heartbeat_last_seen_bound_evicts_oldest():
     assert "node0@example.com" not in state.last_seen
     assert "node1@example.com" in state.last_seen
     assert "new@example.com" in state.last_seen
+
+
+# ---------------------------------------------------------------------------
+# _print_invite_link
+# ---------------------------------------------------------------------------
+
+
+LINK = "https://i.delta.chat/#ABC"
+
+
+def test_print_invite_link(capsys):
+    _print_invite_link(LINK)
+    out = capsys.readouterr().out
+    assert LINK in out
+    assert "█" in out
+    assert "\x1b" not in out
+
+
+def test_print_invite_link_fallback(monkeypatch, caplog):
+    class FakeStdout:
+        def __init__(self):
+            self.encoding = "ascii"
+            self.chunks = []
+
+        def write(self, s):
+            self.chunks.append(s)
+
+        def flush(self):
+            pass
+
+    fake = FakeStdout()
+    monkeypatch.setattr(sys, "stdout", fake)
+    with caplog.at_level("WARNING"):
+        _print_invite_link("https://i.delta.chat/#ABC")
+    captured = "".join(fake.chunks)
+    assert "https://i.delta.chat/#ABC" in captured
+    assert "█" not in captured
+    assert "QR code" in caplog.text
+
+
+def test_print_invite_link_tty(monkeypatch):
+    monkeypatch.setenv("DCAGENT_QR_BACKGROUND", "light")
+
+    class FakeStdout:
+        def __init__(self):
+            self.chunks = []
+
+        def write(self, s):
+            self.chunks.append(s)
+
+        def flush(self):
+            pass
+
+        def isatty(self):
+            return True
+
+    fake = FakeStdout()
+    monkeypatch.setattr(sys, "stdout", fake)
+    _print_invite_link("https://i.delta.chat/#ABC")
+    captured = "".join(fake.chunks)
+    assert "https://i.delta.chat/#ABC" in captured
+    # link printed first
+    assert captured.startswith("https://i.delta.chat/#ABC")
+    assert "\x1b[47m" in captured
+    assert "\x1b[30m" in captured
+    # visible width check
+    ansi_re = re.compile(r"\x1b\[[0-9;]*m")
+    widths = [len(ansi_re.sub("", line)) for line in captured.splitlines()[1:]]
+    assert widths and max(widths) <= 60
+    assert max(widths) > 0
+
+
+def test_print_invite_link_tty_dark(monkeypatch):
+    monkeypatch.setenv("DCAGENT_QR_BACKGROUND", "dark")
+
+    class FakeStdout:
+        def __init__(self):
+            self.chunks = []
+
+        def write(self, s):
+            self.chunks.append(s)
+
+        def flush(self):
+            pass
+
+        def isatty(self):
+            return True
+
+    fake = FakeStdout()
+    monkeypatch.setattr(sys, "stdout", fake)
+    _print_invite_link("https://i.delta.chat/#ABC")
+    captured = "".join(fake.chunks)
+    assert "\x1b[40m" in captured
+    assert "\x1b[37m" in captured
+    ansi_re = re.compile(r"\x1b\[[0-9;]*m")
+    widths = [len(ansi_re.sub("", line)) for line in captured.splitlines()[1:]]
+    assert widths and max(widths) <= 60
+
+
+def test_print_invite_link_tty_width_long(monkeypatch):
+    monkeypatch.setenv("DCAGENT_QR_BACKGROUND", "light")
+
+    class FakeStdout:
+        def __init__(self):
+            self.chunks = []
+
+        def write(self, s):
+            self.chunks.append(s)
+
+        def flush(self):
+            pass
+
+        def isatty(self):
+            return True
+
+    fake = FakeStdout()
+    monkeypatch.setattr(sys, "stdout", fake)
+    long_link = LINK + "A" * 200
+    _print_invite_link(long_link)
+    captured = "".join(fake.chunks)
+    assert long_link in captured
+    assert "\x1b[47m" in captured
+    assert "\x1b[30m" in captured
+    ansi_re = re.compile(r"\x1b\[[0-9;]*m")
+    widths = [len(ansi_re.sub("", line)) for line in captured.splitlines()[1:]]
+    assert widths and max(widths) <= 60
+    assert max(widths) > 0
+
+
+def test_print_invite_link_encoding_none(monkeypatch):
+    buf = io.StringIO()
+    assert buf.isatty() is False
+    monkeypatch.setattr(sys, "stdout", buf)
+    _print_invite_link("https://i.delta.chat/#ABC")
+    value = buf.getvalue()
+    assert "https://i.delta.chat/#ABC" in value
+    assert "█" in value
+
+
+@pytest.mark.parametrize(
+    "func,config_key",
+    [
+        (do_admin, "ui.admin_chats"),
+        (do_alert, "ui.alert_chats"),
+        (do_heartbeat, "ui.heartbeat_chats"),
+    ],
+)
+def test_do_invite_prints_link_and_qr(func, config_key, monkeypatch, capsys):
+    from argparse import Namespace
+
+    _CHAT_LIST_CACHE.clear()
+    rpc = MagicMock()
+    rpc.get_all_account_ids.return_value = [42]
+    rpc.is_configured.return_value = True
+
+    def config_side(accid, key):
+        if key == config_key:
+            return "7"
+        return ""
+
+    rpc.get_config.side_effect = config_side
+    rpc.get_chat_securejoin_qr_code.return_value = LINK
+
+    func(rpc, Namespace(invite=None))
+
+    rpc.get_chat_securejoin_qr_code.assert_called_once_with(42, 7)
+    out = capsys.readouterr().out
+    assert LINK in out
+    assert "█" in out
+
+
+# ---------------------------------------------------------------------------
+# QR renderer polarity / geometry
+# ---------------------------------------------------------------------------
+
+
+def test_render_qr_tty_round_trip():
+    import qrcode
+
+    qr = qrcode.QRCode()
+    qr.add_data(LINK)
+    qr.make(fit=True)
+    qr.border = 2
+    matrix = qr.get_matrix()
+    rows, cols = len(matrix), len(matrix[0])
+
+    for dark in (True, False):
+        text = _render_qr_tty(qr, dark)
+        ansi_re = re.compile(r"\x1b\[[0-9;]*m")
+        body_lines = [ansi_re.sub("", line) for line in text.splitlines()]
+        while body_lines and body_lines[0] == "":
+            body_lines.pop(0)
+        while body_lines and body_lines[-1] == "":
+            body_lines.pop()
+        decoded = []
+        for line in body_lines:
+            row_top = []
+            row_bottom = []
+            for ch in line:
+                if ch == "█":
+                    row_top.append(1)
+                    row_bottom.append(1)
+                elif ch == "▀":
+                    row_top.append(1)
+                    row_bottom.append(0)
+                elif ch == "▄":
+                    row_top.append(0)
+                    row_bottom.append(1)
+                else:
+                    row_top.append(0)
+                    row_bottom.append(0)
+            decoded.append((row_top, row_bottom))
+        grid = []
+        for top, bottom in decoded:
+            grid.append(top)
+            grid.append(bottom)
+        if rows % 2:
+            grid = grid[:rows]
+        for r in range(len(grid)):
+            while len(grid[r]) < cols:
+                grid[r].append(0)
+        assert len(grid) == rows
+        for r in range(rows):
+            assert len(grid[r]) == cols
+            for c in range(cols):
+                assert grid[r][c] == int(matrix[r][c]), (dark, r, c)
+
+
+# ---------------------------------------------------------------------------
+# _qr_inverted
+# ---------------------------------------------------------------------------
+
+
+def test_qr_inverted_env(monkeypatch, caplog):
+    monkeypatch.delenv("DCAGENT_QR_BACKGROUND", raising=False)
+    assert _qr_inverted() is False
+
+    monkeypatch.setenv("DCAGENT_QR_BACKGROUND", "DARK")
+    assert _qr_inverted() is True
+
+    monkeypatch.setenv("DCAGENT_QR_BACKGROUND", " light ")
+    assert _qr_inverted() is False
+
+    monkeypatch.setenv("DCAGENT_QR_BACKGROUND", "bogus")
+    with caplog.at_level("WARNING"):
+        assert _qr_inverted() is False
+    assert "DCAGENT_QR_BACKGROUND" in caplog.text

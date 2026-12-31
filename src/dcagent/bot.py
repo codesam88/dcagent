@@ -1,7 +1,7 @@
 """
 dcagent bot — lifecycle commands, RPC infrastructure, and CLI entry point.
 
-Provides the do_* lifecycle commands (init, config, admin, serve),
+Provides the do_* lifecycle commands (init, config, admin, alert, heartbeat, serve),
 shared helpers, and main(). run_bot() has a minimal default implementation
 that agent.py overrides with the full handler/socket stack.
 
@@ -11,9 +11,9 @@ Usage:
 Subcommands:
     init ADDR [PASSWORD]   – configure a new account
     config [KEY [VALUE]]   – get/set account configuration
-    admin [INVITE]         – print admin-group invite link, or join one via SecureJoin
-    alert [INVITE]         – print alert-chat invite link, or join one via SecureJoin
-    heartbeat [INVITE]     – print heartbeat-chat invite link, or join one via SecureJoin
+    admin [INVITE]         – print admin-group invite link and QR code, or join one via SecureJoin
+    alert [INVITE]         – print alert-chat invite link and QR code, or join one via SecureJoin
+    heartbeat [INVITE]     – print heartbeat-chat invite link and QR code, or join one via SecureJoin
     serve [--listen-socket PATH] [--download-limit BYTES] [--testmode]
                            – run the bot (event loop + optional socket listener)
 
@@ -36,12 +36,16 @@ import time
 from argparse import ArgumentParser, Namespace
 from typing import Optional
 
+import qrcode
 from appdirs import user_config_dir
 from deltachat2 import Bot, CoreEvent, EventType, IOTransport, JsonRpcError, Rpc
 
 APP_NAME = "dcagent"
 _JOIN_TIMEOUT = 60
 _INIT_TIMEOUT = 120
+# Soft target for the rendered QR width. Very long invite URLs can exceed it
+# because the quiet-zone border is never reduced below 1 module.
+_QR_TARGET_WIDTH = 58
 
 log = logging.getLogger(__name__)
 
@@ -289,6 +293,85 @@ def _securejoin(rpc: Rpc, accid: int, invite: str) -> int:
     raise AgentError(f"SecureJoin timed out after {_JOIN_TIMEOUT}s")
 
 
+def _qr_inverted() -> bool:
+    """Return True when the user opted into the inverted (negative) QR style."""
+    style = os.environ.get("DCAGENT_QR_BACKGROUND", "light").strip().lower()
+    if style == "dark":
+        return True
+    if style != "light":
+        log.warning("Unknown DCAGENT_QR_BACKGROUND=%r; using light", style)
+    return False
+
+
+def _render_qr_tty(qr: qrcode.QRCode, dark_background: bool) -> str:
+    """Render compact half-blocks in standard (light background) or inverted (dark background) colors."""
+    matrix = qr.get_matrix()
+    rows, cols = len(matrix), len(matrix[0])
+    if dark_background:
+        # Negative: white data modules on a black background and quiet zone.
+        lines = ["\x1b[40m\x1b[37m"]
+    else:
+        # Standard: black data modules on a white background and quiet zone.
+        lines = ["\x1b[47m\x1b[30m"]
+
+    for r in range(0, rows - 1, 2):
+        line = []
+        for c in range(cols):
+            top, bottom = matrix[r][c], matrix[r + 1][c]
+            if top and bottom:
+                line.append("█")
+            elif top:
+                line.append("▀")
+            elif bottom:
+                line.append("▄")
+            else:
+                line.append(" ")
+        lines.append("".join(line))
+    if rows % 2:
+        lines.append("".join("▀" if matrix[rows - 1][c] else " " for c in range(cols)))
+    lines.append("\x1b[0m")
+    return "\n".join(lines) + "\n"
+
+
+def _print_invite_link(link: str) -> None:
+    """Print an invite link followed by a compact terminal QR code."""
+    print(link)
+    qr = qrcode.QRCode()
+    qr.add_data(link)
+    qr.make(fit=True)
+    while qr.border > 1 and len(qr.modules) + 2 * qr.border > _QR_TARGET_WIDTH:
+        qr.border -= 1
+
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+
+    if getattr(sys.stdout, "isatty", lambda: False)():
+        try:
+            inverted = _qr_inverted()
+            log.debug(
+                "Invite QR: modules=%d border=%d columns=%d inverted=%s",
+                len(qr.modules),
+                qr.border,
+                len(qr.modules) + 2 * qr.border,
+                inverted,
+            )
+            text = _render_qr_tty(qr, inverted)
+            text.encode(encoding)
+        except (UnicodeEncodeError, LookupError):
+            log.warning("Terminal encoding cannot render the QR code; skipped")
+            return
+        sys.stdout.write(text)
+        sys.stdout.flush()
+        return
+
+    try:
+        text = qr.get_ascii()
+        text.encode(encoding)
+    except (UnicodeEncodeError, LookupError):
+        log.warning("Terminal encoding cannot render the QR code; skipped")
+        return
+    print(text, end="")
+
+
 # ---------------------------------------------------------------------------
 # Lifecycle commands
 # ---------------------------------------------------------------------------
@@ -392,9 +475,9 @@ def do_config(rpc: Rpc, args: Namespace) -> None:
 
 
 def do_admin(rpc: Rpc, args: Namespace) -> None:
-    """Print the admin-group invite link, or join an existing one via SecureJoin.
+    """Print the admin-group invite link and QR code, or join an existing one via SecureJoin.
 
-    Without an invite argument: prints the invite link for this bot's admin group
+    Without an invite argument: prints the invite link and a QR code for this bot's admin group
     (keep secret — anyone who joins becomes admin).
 
     With an invite argument: joins the admin channel identified by the SecureJoin
@@ -405,7 +488,7 @@ def do_admin(rpc: Rpc, args: Namespace) -> None:
 
     if not args.invite:
         chatid = _get_or_create_admin_chat(rpc, accid)
-        print(rpc.get_chat_securejoin_qr_code(accid, chatid))
+        _print_invite_link(rpc.get_chat_securejoin_qr_code(accid, chatid))
         return
 
     chat_id = _securejoin(rpc, accid, args.invite)
@@ -414,9 +497,9 @@ def do_admin(rpc: Rpc, args: Namespace) -> None:
 
 
 def do_alert(rpc: Rpc, args: Namespace) -> None:
-    """Print the alert-chat invite link, or join an existing one via SecureJoin.
+    """Print the alert-chat invite link and QR code, or join an existing one via SecureJoin.
 
-    Without an invite argument: prints the invite link for this bot's alert chat.
+    Without an invite argument: prints the invite link and a QR code for this bot's alert chat.
 
     With an invite argument: joins the alert chat identified by the SecureJoin
     invite link and stores it as this bot's alert chat.
@@ -426,7 +509,7 @@ def do_alert(rpc: Rpc, args: Namespace) -> None:
 
     if not args.invite:
         chatid = _get_or_create_alert_chat(rpc, accid)
-        print(rpc.get_chat_securejoin_qr_code(accid, chatid))
+        _print_invite_link(rpc.get_chat_securejoin_qr_code(accid, chatid))
         return
 
     chat_id = _securejoin(rpc, accid, args.invite)
@@ -435,9 +518,9 @@ def do_alert(rpc: Rpc, args: Namespace) -> None:
 
 
 def do_heartbeat(rpc: Rpc, args: Namespace) -> None:
-    """Print the heartbeat-chat invite link, or join an existing one via SecureJoin.
+    """Print the heartbeat-chat invite link and QR code, or join an existing one via SecureJoin.
 
-    Without an invite argument: prints the invite link for this bot's heartbeat chat.
+    Without an invite argument: prints the invite link and a QR code for this bot's heartbeat chat.
 
     With an invite argument: joins the heartbeat chat identified by the SecureJoin
     invite link and stores it as this bot's heartbeat chat.
@@ -447,7 +530,7 @@ def do_heartbeat(rpc: Rpc, args: Namespace) -> None:
 
     if not args.invite:
         chatid = _get_or_create_heartbeat_chat(rpc, accid)
-        print(rpc.get_chat_securejoin_qr_code(accid, chatid))
+        _print_invite_link(rpc.get_chat_securejoin_qr_code(accid, chatid))
         return
 
     chat_id = _securejoin(rpc, accid, args.invite)
@@ -547,13 +630,13 @@ def _build_parser() -> ArgumentParser:
     p.add_argument("key", nargs="?", help="config key")
     p.add_argument("value", nargs="?", help="value to set")
 
-    p = sub.add_parser("admin", help="print admin-group invite link, or join one via SecureJoin")
+    p = sub.add_parser("admin", help="print admin-group invite link and QR code, or join one via SecureJoin")
     p.add_argument("invite", nargs="?", metavar="INVITE", help="if given, join this admin channel via SecureJoin")
 
-    p = sub.add_parser("alert", help="print alert-chat invite link, or join one via SecureJoin")
+    p = sub.add_parser("alert", help="print alert-chat invite link and QR code, or join one via SecureJoin")
     p.add_argument("invite", nargs="?", metavar="INVITE", help="if given, join this alert chat via SecureJoin")
 
-    p = sub.add_parser("heartbeat", help="print heartbeat-chat invite link, or join one via SecureJoin")
+    p = sub.add_parser("heartbeat", help="print heartbeat-chat invite link and QR code, or join one via SecureJoin")
     p.add_argument("invite", nargs="?", metavar="INVITE", help="if given, join this heartbeat chat via SecureJoin")
 
     p = sub.add_parser("serve", help="run the bot")

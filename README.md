@@ -21,9 +21,9 @@ where accounts are free and nobody judges you for talking to bots.
 | Version | `-v` / `--version` | `/version` ★ | |
 | Init account | `init ADDR [PASS]` | — | Register DC account |
 | Config | `config [KEY [VAL]]` | — | Get/set DC account config |
-| Admin chat | `admin [INVITE]` | `/admin [INVITE]` ★ | Print or join given invite for admin control |
-| Alert chat | `alert [INVITE]` | `/alert [INVITE]` ★ | Print or join given invite for alert/notifications |
-| Heartbeat chat | `heartbeat [INVITE]` | `/heartbeat [INVITE]` ★ | Print or join given invite for heartbeat protocol |
+| Admin chat | `admin [INVITE]` | `/admin [INVITE]` ★ | Print or join given invite for admin control (CLI prints link + QR code) |
+| Alert chat | `alert [INVITE]` | `/alert [INVITE]` ★ | Print or join given invite for alert/notifications (CLI prints link + QR code) |
+| Heartbeat chat | `heartbeat [INVITE]` | `/heartbeat [INVITE]` ★ | Print or join given invite for heartbeat protocol (CLI prints link + QR code) |
 | Serve | `serve [opts]` | — | Start the agent (including socket listener and heartbeat threads) |
 
 ### Serve Options
@@ -143,8 +143,13 @@ Alternatively, set up the admin channel via CLI:
 uv run dcagent admin
 ```
 
-All accounts present in any admin chat are considered admins. Multiple admin
-chats are supported.
+This prints the invite link with a scannable, standard-orientation terminal
+QR code (compact width targets up to about 60 columns; very long invite URLs
+may exceed it because the quiet zone is kept at a minimum). Set
+`DCAGENT_QR_BACKGROUND=light|dark` to choose standard (default) or inverted
+colors; the inverted style may not scan in apps that only read
+standard-polarity QR codes. All accounts present in any admin chat are
+considered admins. Multiple admin chats are supported.
 
 ### 5. Start the agent
 
