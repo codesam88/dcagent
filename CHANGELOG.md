@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `dcagent admin`, `alert`, and `heartbeat` now print a scannable terminal QR code together with the invite link: standard orientation by default, with an optional inverted style via `DCAGENT_QR_BACKGROUND=dark`.
+
 ## [0.2.0-rc7] - 2026-12-27
 
 ### Fixed
