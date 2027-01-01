@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from deltachat2 import ChatType, JsonRpcError
+from deltachat2 import ChatType, JsonRpcError, SpecialContactId
 
 from dcagent.agent import (
     AlertState,
@@ -1050,6 +1050,16 @@ def test_heartbeat_last_seen_bound_evicts_oldest():
     assert "new@example.com" in state.last_seen
 
 
+def test_heartbeat_next_seq_wraps():
+    from dcagent.heartbeat import HeartbeatState
+
+    state = HeartbeatState()
+    assert state._next_seq() == 1
+    state.seq = 999
+    assert state._next_seq() == 0
+    assert state._next_seq() == 1
+
+
 # ---------------------------------------------------------------------------
 # _print_invite_link
 # ---------------------------------------------------------------------------
@@ -1579,6 +1589,10 @@ def test_on_leave_removes_and_refreshes(monkeypatch):
     _on_leave(bot, accid=1, event=event)
     calls = [c.args for c in bot.rpc.set_config.call_args_list]
     assert any("ui.heartbeat_chats" in str(c) for c in calls)
+    remove_calls = bot.rpc.remove_contact_from_chat.call_args_list
+    assert len(remove_calls) == 1
+    assert remove_calls[0].args[:2] == (1, 7)
+    assert remove_calls[0].args[2] is SpecialContactId.SELF
 
 
 def test_roster_ttl_expiry(monkeypatch):

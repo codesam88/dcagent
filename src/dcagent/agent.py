@@ -19,7 +19,7 @@ import time
 from collections import deque
 from datetime import datetime
 
-from deltachat2 import Bot, EventType, MsgData, Rpc, events
+from deltachat2 import Bot, EventType, MsgData, Rpc, SpecialContactId, events
 
 import dcagent.bot as _bot
 import dcagent.heartbeat as _heartbeat
@@ -525,7 +525,7 @@ def _on_new_message(bot: Bot, accid: int, event) -> None:
     elif msg.chat_id in _bot._get_heartbeat_chats(bot.rpc, accid):
         tag = "<heartbeat>"
     else:
-        log.warn("Received message from unknown chat %d, ignoring", msg.chat_id)
+        log.warning("Received message from unknown chat %d, ignoring", msg.chat_id)
         return
 
     log.debug("Received message in chat %s %s: %r", msg.chat_id, tag, msg.text[:80])
@@ -766,7 +766,7 @@ def _on_leave(bot: Bot, accid: int, event) -> None:
             log.warning("Admin roster refresh after /leave failed: %s", exc)
 
         # Leave the chat
-        bot.rpc.remove_contact_from_chat(accid, chat_id, 1)  # 1 is self contact id
+        bot.rpc.remove_contact_from_chat(accid, chat_id, SpecialContactId.SELF)
         _reply(bot, accid, msg.chat_id, f"✓ Left chat {chat_id}")
     except Exception as e:
         log.exception("Error handling /leave command")
