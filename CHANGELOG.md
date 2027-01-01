@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0-rc9] - 2027-01-01
+
 ### Added
 - Roster-based admin authorization: admins are tracked by Delta Chat contact ID, reconciled from configured admin groups; commands require a configured admin-chat origin.
 - `/chats` now lists managed chat names and enrolled admins with handles.
