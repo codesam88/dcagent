@@ -1,100 +1,194 @@
-#!/bin/sh
-# dcagent-send: send alert/status commands to the dcagent socket.
-#
-# With arguments, sends a single alert/status command:
-#   dcagent-send alert [--dedup=DURATION] <category> [message]
-#   dcagent-send status <key> <value>
-#
-# Without arguments, reads alert/status lines from stdin and forwards them
-# verbatim. This is the mode used by cron pipelines, e.g. root actions:
-#   /etc/dcagent/root-actions/security-updates-alert | dcagent-send
-#
-# Socket resolution: $DCAGENT_LISTEN_SOCKET, then DCAGENT_LISTEN_SOCKET from
-# /etc/dcagent/dcagent.conf, then /run/dcagent/dcagent.sock.
+#!/usr/bin/env python3
+"""dcagent-send: send alert/status commands to the dcagent socket.
 
-set -eu
+With arguments, sends a single alert/status command:
+  dcagent-send alert [--dedup=DURATION] <category> [message]
+  dcagent-send status <key> <value>
 
-SOCKET="${DCAGENT_LISTEN_SOCKET:-}"
-if [ -z "$SOCKET" ] && [ -f /etc/dcagent/dcagent.conf ]; then
-    # shellcheck disable=SC1091
-    SOCKET="$(. /etc/dcagent/dcagent.conf 2>/dev/null && printf '%s' "${DCAGENT_LISTEN_SOCKET:-}")"
-fi
-SOCKET="${SOCKET:-/run/dcagent/dcagent.sock}"
+Without arguments, reads alert/status lines from stdin and forwards them
+verbatim. This is the mode used by cron pipelines, e.g. root actions:
+  /etc/dcagent/root-actions/security-updates-alert | dcagent-send
 
-send_line() {
-    printf '%s\nquit\n' "$1" | nc -U "$SOCKET" >/dev/null
-}
+Socket resolution: $DCAGENT_LISTEN_SOCKET, then DCAGENT_LISTEN_SOCKET from
+/etc/dcagent/dcagent.conf, then /run/dcagent/dcagent.sock.
+"""
 
-if [ "$#" -gt 0 ]; then
-    cmd="$1"
-    shift
-    case "$cmd" in
-        alert)
-            dedup=""
-            if [ "$#" -gt 0 ] && [ "${1#--dedup}" != "$1" ]; then
-                case "$1" in
-                    --dedup=*) dedup="$1" ;;
-                    --dedup) dedup="--dedup" ;;
-                    *)
-                        echo "dcagent-send: invalid alert option '$1'" >&2
-                        exit 2
-                        ;;
-                esac
-                shift
-            fi
-            if [ "$#" -lt 1 ]; then
-                echo "dcagent-send: alert requires category" >&2
-                exit 2
-            fi
-            category="$1"
-            shift
-            # sanitize category: lowercase, spaces to hyphens, keep allowed chars
-            category=$(printf '%s' "$category" | tr '[:upper:]' '[:lower:]' | tr ' ' '-' | tr -cd 'a-z0-9_.:-' | cut -c1-64)
-            category=$(printf '%s' "$category" | sed 's/^[_.:-]*//')
-            if [ -z "$category" ]; then
-                echo "dcagent-send: invalid category" >&2
-                exit 2
-            fi
-            message="$*"
-            # strip newlines, truncate
-            message=$(printf '%s' "$message" | tr '\n\r' '  ' | cut -c1-500)
-            if [ -n "$dedup" ]; then
-                if [ -n "$message" ]; then
-                    line="alert $dedup $category $message"
-                else
-                    line="alert $dedup $category"
-                fi
-            else
-                if [ -n "$message" ]; then
-                    line="alert $category $message"
-                else
-                    line="alert $category"
-                fi
-            fi
-            ;;
-        status)
-            if [ "$#" -lt 2 ]; then
-                echo "dcagent-send: status requires key and value" >&2
-                exit 2
-            fi
-            key="$1"
-            shift
-            key=$(printf '%s' "$key" | tr -d '[:space:]' | cut -c1-64)
-            if [ -z "$key" ]; then
-                echo "dcagent-send: invalid key" >&2
-                exit 2
-            fi
-            value="$*"
-            value=$(printf '%s' "$value" | tr '\n\r' '  ' | cut -c1-500)
-            line="status $key $value"
-            ;;
-        *)
-            echo "dcagent-send: unknown command $cmd" >&2
-            exit 2
-            ;;
-    esac
-    send_line "$line"
-else
-    # stdin mode: forward the stream verbatim, then close the connection
-    { cat; printf 'quit\n'; } | nc -U "$SOCKET" >/dev/null
-fi
+import os
+import socket
+import sys
+
+_DEFAULT_SOCKET = "/run/dcagent/dcagent.sock"
+_CONF_PATH = "/etc/dcagent/dcagent.conf"
+_ALLOWED_CATEGORY = set("abcdefghijklmnopqrstuvwxyz0123456789_.:-")
+
+
+def resolve_socket():
+    socket_path = os.environ.get("DCAGENT_LISTEN_SOCKET", "")
+    if not socket_path and os.path.isfile(_CONF_PATH):
+        try:
+            with open(_CONF_PATH, "r", encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    line = line.strip()
+                    if line.startswith("DCAGENT_LISTEN_SOCKET="):
+                        value = line[len("DCAGENT_LISTEN_SOCKET=") :].strip()
+                        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+                            value = value[1:-1]
+                        socket_path = value
+                        break
+        except OSError:
+            pass
+    if not socket_path:
+        socket_path = _DEFAULT_SOCKET
+    return socket_path
+
+
+def _sanitize_category(category):
+    category = (category or "").lower().replace(" ", "-")
+    category = "".join(ch for ch in category if ch in _ALLOWED_CATEGORY)
+    category = category[:64]
+    category = category.lstrip("_.:-")
+    if not category:
+        raise ValueError("dcagent-send: invalid category")
+    return category
+
+
+def _sanitize_message(message):
+    return (message or "").replace("\r", " ").replace("\n", " ")[:500]
+
+
+def _sanitize_key(key):
+    key = "".join((key or "").split())
+    key = key[:64]
+    if not key:
+        raise ValueError("dcagent-send: invalid key")
+    return key
+
+
+def _sanitize_value(value):
+    return (value or "").replace("\r", " ").replace("\n", " ")[:500]
+
+
+def build_alert_line(*args):
+    """Build a single alert command line from CLI arguments."""
+    argv = list(args)
+    if len(argv) == 1 and isinstance(argv[0], (list, tuple)):
+        argv = list(argv[0])
+
+    dedup = ""
+    if argv and isinstance(argv[0], str) and argv[0].startswith("--dedup"):
+        opt = argv[0]
+        if opt == "--dedup" or opt.startswith("--dedup="):
+            dedup = opt
+            argv = argv[1:]
+        else:
+            raise ValueError(f"dcagent-send: invalid alert option '{opt}'")
+
+    if not argv:
+        raise ValueError("dcagent-send: alert requires category")
+
+    category = _sanitize_category(argv[0])
+    message = _sanitize_message(" ".join(argv[1:]))
+
+    if dedup:
+        if message:
+            return f"alert {dedup} {category} {message}"
+        return f"alert {dedup} {category}"
+    if message:
+        return f"alert {category} {message}"
+    return f"alert {category}"
+
+
+def build_status_line(*args):
+    """Build a single status command line from CLI arguments."""
+    argv = list(args)
+    if len(argv) == 1 and isinstance(argv[0], (list, tuple)):
+        argv = list(argv[0])
+
+    if len(argv) < 2:
+        raise ValueError("dcagent-send: status requires key and value")
+    key = _sanitize_key(argv[0])
+    value = _sanitize_value(" ".join(argv[1:]))
+    return f"status {key} {value}"
+
+
+def send_lines(lines, socket_path=None):
+    """Send lines to the socket, appending a trailing quit if missing."""
+    if socket_path is None:
+        socket_path = resolve_socket()
+    if isinstance(lines, str):
+        lines = [lines]
+    lines = [str(x) for x in lines]
+    if not lines or lines[-1].strip() != "quit":
+        lines = lines + ["quit"]
+
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        sock.connect(socket_path)
+        for line in lines:
+            sock.sendall((line + "\n").encode("utf-8", "replace"))
+        try:
+            sock.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+        sock.settimeout(5.0)
+        # drain replies quietly
+        while True:
+            try:
+                data = sock.recv(4096)
+            except (OSError, socket.timeout):
+                break
+            if not data:
+                break
+    except OSError as exc:
+        print(f"dcagent-send: {socket_path}: {exc.strerror or str(exc)}", file=sys.stderr)
+        try:
+            sock.close()
+        except OSError:
+            pass
+        return 1
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
+    return 0
+
+
+def main(argv=None):
+    if argv is None:
+        argv = sys.argv[1:]
+
+    socket_path = resolve_socket()
+
+    if argv:
+        cmd = argv[0]
+        rest = argv[1:]
+        if cmd == "alert":
+            try:
+                line = build_alert_line(rest)
+            except ValueError as exc:
+                print(str(exc), file=sys.stderr)
+                return 2
+        elif cmd == "status":
+            try:
+                line = build_status_line(rest)
+            except ValueError as exc:
+                print(str(exc), file=sys.stderr)
+                return 2
+        else:
+            print(f"dcagent-send: unknown command {cmd}", file=sys.stderr)
+            return 2
+        return send_lines([line], socket_path)
+    # stdin mode
+    data = sys.stdin.read()
+    lines = data.splitlines()
+    lines.append("quit")
+    # avoid duplicate trailing quit if input already ended with quit
+    # normalize: ensure exactly one trailing quit
+    while len(lines) > 1 and lines[-2].strip() == "quit":
+        lines.pop(-2)
+    return send_lines(lines, socket_path)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

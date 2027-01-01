@@ -158,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # ExecStartPost runs as soon as the service process starts, which can be
     # before the agent has bound its socket. Wait for it so the pipelines
-    # below don't fail with SIGPIPE when netcat cannot connect.
+    # below don't fail with SIGPIPE when dcagent-send cannot connect.
     socket_path = _find_listen_socket(lines, env)
     if not _wait_for_socket(socket_path):
         print(

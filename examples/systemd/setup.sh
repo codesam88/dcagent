@@ -3,9 +3,11 @@
 #
 # Usage: sudo ./setup.sh [--pyz PATH] [--launch] [--uninstall]
 #
-#   --pyz PATH   use a local .pyz binary instead of downloading from GitHub
-#   --launch     enable and start dcagent.service after installation
-#   --uninstall  stop and remove a previously installed dcagent
+#   --pyz PATH     use a local .pyz binary instead of downloading from GitHub
+#   --launch       enable and start dcagent.service after installation
+#   --uninstall    stop and remove a previously installed dcagent
+#   --purge-home   with --uninstall, also delete /var/lib/dcagent (Delta Chat
+#                  account database); without it the home directory is kept
 
 set -euo pipefail
 
@@ -24,12 +26,14 @@ ARCH=$(uname -m)
 DEFAULT_NAME="$(hostname -s) bot"
 LAUNCH=false
 UNINSTALL=false
+PURGE_HOME=false
 PYZ=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --launch)    LAUNCH=true ;;
-        --uninstall) UNINSTALL=true ;;
+        --launch)      LAUNCH=true ;;
+        --uninstall)   UNINSTALL=true ;;
+        --purge-home)  PURGE_HOME=true ;;
         --pyz)       shift; PYZ="${1:-}"; [[ -n "$PYZ" ]] || { echo "error: --pyz requires a path" >&2; exit 1; } ;;
         *)           echo "error: unknown argument: $1" >&2; exit 1 ;;
     esac
@@ -37,6 +41,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ $EUID -eq 0 ]] || { echo "error: run as root (sudo $0)" >&2; exit 1; }
+[[ $PURGE_HOME && ! $UNINSTALL ]] && { echo "error: --purge-home requires --uninstall" >&2; exit 1; }
 
 # Print and execute a command
 run() {
@@ -84,8 +89,15 @@ if $UNINSTALL; then
     [[ -f "$RUN_ACTIONS_BIN" ]]   && echo "  $RUN_ACTIONS_BIN"
     [[ -f "$SERVICE_DEST" ]] && echo "  $SERVICE_DEST"
     [[ -d "$DCAGENT_CONF_DIR" ]] && echo "  $DCAGENT_CONF_DIR  (not removed — may contain your scripts)"
+    [[ -d "$DCAGENT_HOME" ]] && echo "  $DCAGENT_HOME  (Delta Chat account database; kept unless --purge-home)"
     echo
-    id "$DCAGENT_USER" &>/dev/null && echo "Will also remove user '$DCAGENT_USER' and home $DCAGENT_HOME"
+    if id "$DCAGENT_USER" &>/dev/null; then
+        if $PURGE_HOME; then
+            echo "Will remove user '$DCAGENT_USER' and home $DCAGENT_HOME, including the Delta Chat account database."
+        else
+            echo "Will remove user '$DCAGENT_USER' but keep home $DCAGENT_HOME and its account database."
+        fi
+    fi
     echo
 
     read -r -p "Continue? [y/N] " answer
@@ -99,7 +111,18 @@ if $UNINSTALL; then
     run systemctl daemon-reload
     [[ -f "$INSTALL_BIN" ]]  && run rm "$INSTALL_BIN"
     [[ -f "$RUN_ACTIONS_BIN" ]]   && run rm "$RUN_ACTIONS_BIN"
-    id "$DCAGENT_USER" &>/dev/null && run userdel -r "$DCAGENT_USER"
+    if id "$DCAGENT_USER" &>/dev/null; then
+        crontab -u "$DCAGENT_USER" -r >/dev/null 2>&1 || true
+        if $PURGE_HOME; then
+            run userdel -r "$DCAGENT_USER"
+        else
+            run userdel "$DCAGENT_USER"
+            echo
+            echo "Kept account data in $DCAGENT_HOME."
+            echo "Delete it manually when it is no longer needed:"
+            echo "  sudo rm -rf '$DCAGENT_HOME'"
+        fi
+    fi
     exit 0
 fi
 

@@ -4,7 +4,7 @@
 # respective intervals. For additional/custom execution intervals, just add
 # them to the current/active user crontab (`crontab -e -u dcagent`).
 #
-# -N closes the socket connection after EOF (OpenBSD netcat), so the pipe
+# dcagent-send forwards the lines and closes the connection, so the pipe
 # terminates instead of hanging.
 #
 # See also: man 5 crontab
@@ -14,16 +14,16 @@ DCAGENT_CRON_PATH=/etc/dcagent/cron
 DCAGENT_LISTEN_SOCKET=/run/dcagent/dcagent.sock
 
 # Hourly: run all scripts in hourly.d
-0 * * * * /usr/bin/run-parts $DCAGENT_CRON_PATH/hourly.d  | nc -UN $DCAGENT_LISTEN_SOCKET
+0 * * * * /usr/bin/run-parts $DCAGENT_CRON_PATH/hourly.d  | /usr/bin/dcagent-send
 
 # Daily: run all scripts in daily.d at 06:00
-0 6 * * * /usr/bin/run-parts $DCAGENT_CRON_PATH/daily.d   | nc -UN $DCAGENT_LISTEN_SOCKET
+0 6 * * * /usr/bin/run-parts $DCAGENT_CRON_PATH/daily.d   | /usr/bin/dcagent-send
 
 # Weekly: Sundays at 06:00
-0 6 * * 0 /usr/bin/run-parts $DCAGENT_CRON_PATH/weekly.d  | nc -UN $DCAGENT_LISTEN_SOCKET
+0 6 * * 0 /usr/bin/run-parts $DCAGENT_CRON_PATH/weekly.d  | /usr/bin/dcagent-send
 
 # Monthly: 1st day of month at 06:00
-0 6 1 * * /usr/bin/run-parts $DCAGENT_CRON_PATH/monthly.d | nc -UN $DCAGENT_LISTEN_SOCKET
+0 6 1 * * /usr/bin/run-parts $DCAGENT_CRON_PATH/monthly.d | /usr/bin/dcagent-send
 
 # Yearly: Jan 1st at 06:00
-0 6 1 1 * /usr/bin/run-parts $DCAGENT_CRON_PATH/yearly.d  | nc -UN $DCAGENT_LISTEN_SOCKET
+0 6 1 1 * /usr/bin/run-parts $DCAGENT_CRON_PATH/yearly.d  | /usr/bin/dcagent-send
