@@ -222,8 +222,8 @@ run install -m 755 -d \
     "$DCAGENT_CONF_DIR/cron/yearly.d"
 
 # Copy example action scripts into actions/ (do not overwrite existing files)
-if [[ -d "$SCRIPTDIR/../examples/actions" ]]; then
-    for f in "$SCRIPTDIR/../examples/actions"/*; do
+if [[ -d "$SCRIPTDIR/../actions" ]]; then
+    for f in "$SCRIPTDIR/../actions"/*; do
         fname=$(basename "$f")
         dest="$DCAGENT_CONF_DIR/actions/$fname"
         if [[ ! -e "$dest" ]]; then
@@ -233,9 +233,9 @@ if [[ -d "$SCRIPTDIR/../examples/actions" ]]; then
 fi
 
 # Copy example root action scripts into root-actions/ (do not overwrite)
-if [[ -d "$SCRIPTDIR/../examples/root-actions" ]]; then
+if [[ -d "$SCRIPTDIR/../root-actions" ]]; then
     install -d "$DCAGENT_CONF_DIR/root-actions"
-    for f in "$SCRIPTDIR/../examples/root-actions"/*; do
+    for f in "$SCRIPTDIR/../root-actions"/*; do
         fname=$(basename "$f")
         dest="$DCAGENT_CONF_DIR/root-actions/$fname"
         if [[ ! -e "$dest" ]]; then

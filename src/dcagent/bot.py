@@ -20,7 +20,7 @@ Subcommands:
 Socket input format:
     <command> [args...]
 
-    alert <category> [message]   update alert state; only sends if state changed or category=""
+    alert <category> [message]   update alert state; only sends if state changed
     status <key> <msg>           update status element key to msg
     dcmsg <message>              send message to admin chats (testmode only)
 """
@@ -28,6 +28,7 @@ Socket input format:
 import atexit
 import logging
 import os
+import queue
 import signal
 import subprocess
 import sys
@@ -86,9 +87,8 @@ def _sigterm_handler(signum: int, frame) -> None:
 
 # Release account lock on exit paths
 # - SIGINT (KeyboardInterrupt) and normal exit invoke atexit
-# - SIGTERM needs an explicit handler to invoke same atexit cleanup
+# - SIGTERM needs an explicit handler (installed in main) to invoke same atexit cleanup
 atexit.register(_atexit_cleanup)
-signal.signal(signal.SIGTERM, _sigterm_handler)
 
 
 def _get_version() -> str:
@@ -115,45 +115,13 @@ def _accounts_dir(config_dir: str) -> str:
 
 
 def _get_dcagent_lock_file(account_db: str) -> str:
-    """Get path to dcagent's own lock file for this account."""
-    accounts_dir = _accounts_dir(account_db)
-    return os.path.join(accounts_dir, ".dcagent.lock")
+    """Get path to dcagent's own lock file for this account.
 
-
-def _check_dcagent_lock(account_db: str) -> Optional[str]:
-    """Check if another dcagent process holds a lock.
-
-    Reads the PID from the lock file and checks whether that process is still
-    alive.  A lock whose PID is gone is treated as stale and removed.
-    Returns the lock file path if a live process holds it, None otherwise.
+    The lock lives in the config dir, not the core accounts dir: the core
+    refuses to start when DC_ACCOUNTS_PATH is non-empty.
     """
-    lock_file = _get_dcagent_lock_file(account_db)
-    if not os.path.exists(lock_file):
-        return None
-    try:
-        with open(lock_file) as f:
-            pid = int(f.read().strip())
-        os.kill(pid, 0)  # signal 0: existence check only
-        return lock_file  # process is alive, lock is valid
-    except ProcessLookupError:
-        log.warning("Removing stale lock file (PID %s no longer exists)", pid)
-        _remove_dcagent_lock(account_db)
-        return None
-    except (ValueError, OSError):
-        # Unreadable / corrupt lock file — remove it
-        log.warning("Removing unreadable lock file %s", lock_file)
-        _remove_dcagent_lock(account_db)
-        return None
-
-
-def _write_dcagent_lock(account_db: str) -> None:
-    """Write lock file with current process PID."""
-    lock_file = _get_dcagent_lock_file(account_db)
-    try:
-        with open(lock_file, "w") as f:
-            f.write(str(os.getpid()))
-    except OSError:
-        pass  # Lock file write failure is not fatal
+    os.makedirs(account_db, exist_ok=True)
+    return os.path.join(account_db, ".dcagent.lock")
 
 
 def _remove_dcagent_lock(account_db: str) -> None:
@@ -165,15 +133,81 @@ def _remove_dcagent_lock(account_db: str) -> None:
         pass  # Lock file removal failure is not fatal
 
 
+# Retries guard the window between O_EXCL creation and writing the PID, when
+# another process may read an empty file.
+_LOCK_READ_RETRIES = 3
+_LOCK_READ_DELAY = 0.01
+# Bounded retries when removing a stale/corrupt lock and recreating it.
+_LOCK_ACQUIRE_ATTEMPTS = 5
+
+
+def _read_lock_pid(lock_file: str) -> Optional[int]:
+    """Read a positive PID from lock_file, retrying transient read failures."""
+    for attempt in range(_LOCK_READ_RETRIES):
+        try:
+            with open(lock_file) as f:
+                pid = int(f.read().strip())
+        except (ValueError, OSError):
+            pass
+        else:
+            if pid > 0:
+                return pid
+        if attempt + 1 < _LOCK_READ_RETRIES:
+            time.sleep(_LOCK_READ_DELAY)
+    return None
+
+
+def _acquire_dcagent_lock(account_db: str) -> Optional[str]:
+    """Atomically acquire the lock file for account_db.
+
+    Returns None when this process acquired the lock, or the lock file path
+    when another live process holds it. Stale or corrupt lock files are
+    removed and acquisition is retried a bounded number of times.
+    """
+    lock_file = _get_dcagent_lock_file(account_db)
+    for _ in range(_LOCK_ACQUIRE_ATTEMPTS):
+        try:
+            fd = os.open(lock_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            pid = _read_lock_pid(lock_file)
+            if pid is None:
+                log.warning("Removing unreadable lock file %s", lock_file)
+                _remove_dcagent_lock(account_db)
+                continue
+            try:
+                os.kill(pid, 0)  # signal 0: existence check only
+            except ProcessLookupError:
+                log.warning("Removing stale lock file (PID %s no longer exists)", pid)
+                _remove_dcagent_lock(account_db)
+                continue
+            except PermissionError:
+                pass  # process exists but is owned by another user
+            return lock_file
+        except OSError as exc:
+            log.warning("Cannot create lock file %s: %s", lock_file, exc)
+            return None
+        try:
+            os.write(fd, str(os.getpid()).encode())
+        except OSError as exc:
+            log.warning("Cannot write PID to lock file %s: %s", lock_file, exc)
+        finally:
+            os.close(fd)
+        return None
+    log.warning("Could not acquire lock file %s after %d attempts", lock_file, _LOCK_ACQUIRE_ATTEMPTS)
+    return lock_file
+
+
 def _get_account(rpc: Rpc) -> int:
     accounts = rpc.get_all_account_ids()
     if not accounts:
+        log.warning("no Delta Chat account registered; use `dcagent init ADDR` to register one")
         raise AgentError("No accounts configured. Run 'init' first.")
     return accounts[0]
 
 
 def _ensure_configured(rpc: Rpc, accid: int) -> None:
     if not rpc.is_configured(accid):
+        log.warning("Delta Chat account not configured; use `dcagent init ADDR`")
         raise AgentError("Account not configured. Run 'init' first.")
 
 
@@ -188,6 +222,17 @@ _CHAT_LIST_CACHE_TTL = 5.0
 _CHAT_LIST_CACHE: dict[tuple[int, str], tuple[float, list[int]]] = {}
 
 
+def _parse_int_list(raw: str | None) -> list[int]:
+    """Parse comma/whitespace-separated integers, skipping invalid tokens."""
+    values: list[int] = []
+    for token in (raw or "").replace(",", " ").split():
+        try:
+            values.append(int(token))
+        except ValueError:
+            log.warning("Ignoring invalid integer token %r", token)
+    return values
+
+
 def _get_cached_chats(rpc: Rpc, accid: int, key: str) -> list[int]:
     """Return a copy of the cached chat list for key, reading it when stale."""
     now = time.monotonic()
@@ -195,7 +240,7 @@ def _get_cached_chats(rpc: Rpc, accid: int, key: str) -> list[int]:
     if cached is not None and now - cached[0] < _CHAT_LIST_CACHE_TTL:
         return list(cached[1])
     raw = rpc.get_config(accid, key) or ""
-    chats = [int(x) for x in raw.split(",") if x.strip()]
+    chats = _parse_int_list(raw)
     _CHAT_LIST_CACHE[(accid, key)] = (now, chats)
     return list(chats)
 
@@ -235,6 +280,14 @@ def _add_admin_chat(rpc: Rpc, accid: int, chat_id: int) -> None:
 
 def _get_alert_chats(rpc: Rpc, accid: int) -> list[int]:
     return _get_cached_chats(rpc, accid, "ui.alert_chats")
+
+
+def _get_alert_targets(rpc: Rpc, accid: int) -> list[int]:
+    """Return chats that receive alerts: configured alert chats, else the first admin chat."""
+    alert_chats = _get_alert_chats(rpc, accid)
+    if alert_chats:
+        return alert_chats
+    return _get_admin_chats(rpc, accid)[:1]
 
 
 def _add_alert_chat(rpc: Rpc, accid: int, chat_id: int) -> None:
@@ -284,15 +337,7 @@ def _normalize_addr(addr: str) -> str:
 
 
 def _parse_admin_contacts(raw: str | None) -> set[int]:
-    result: set[int] = set()
-    for part in (raw or "").replace(",", " ").split():
-        try:
-            cid = int(part)
-        except (TypeError, ValueError):
-            continue
-        if cid > SpecialContactId.LAST_SPECIAL:
-            result.add(cid)
-    return result
+    return {cid for cid in _parse_int_list(raw) if cid > SpecialContactId.LAST_SPECIAL}
 
 
 def _stored_admin_contacts(rpc: Rpc, accid: int) -> set[int]:
@@ -400,6 +445,35 @@ def _ensure_group_chat(rpc: Rpc, accid: int, chat_id: int) -> None:
         raise AgentError(f"Chat#{chat_id} is not a writable group; use a private group instead")
 
 
+# A freshly joined group can briefly report can_send=False / self_in_group=False
+# before the core updates its membership state.
+_GROUP_CHAT_RETRY_ATTEMPTS = 10
+_GROUP_CHAT_RETRY_DELAY = 0.5
+
+
+def _ensure_group_chat_eventually(rpc: Rpc, accid: int, chat_id: int) -> None:
+    """Call _ensure_group_chat, retrying while the group is transiently not writable."""
+    for attempt in range(1, _GROUP_CHAT_RETRY_ATTEMPTS + 1):
+        try:
+            _ensure_group_chat(rpc, accid, chat_id)
+            return
+        except AgentError:
+            if attempt >= _GROUP_CHAT_RETRY_ATTEMPTS:
+                raise
+            log.debug(
+                "Chat#%d not writable yet (attempt %d/%d); retrying",
+                chat_id,
+                attempt,
+                _GROUP_CHAT_RETRY_ATTEMPTS,
+            )
+            time.sleep(_GROUP_CHAT_RETRY_DELAY)
+
+
+# SecureJoin progress forwarded from the event-loop hook to the waiter thread.
+_SECUREJOIN_PROGRESS: "queue.Queue[int]" = queue.Queue(maxsize=8)
+_SECUREJOIN_BUSY = threading.Lock()
+
+
 def _securejoin(rpc: Rpc, accid: int, invite: str) -> int:
     """Perform a SecureJoin handshake and return the resulting chat ID."""
     rpc.start_io(accid)
@@ -413,11 +487,80 @@ def _securejoin(rpc: Rpc, accid: int, invite: str) -> int:
         if ev.kind == EventType.SECUREJOIN_JOINER_PROGRESS:
             log.debug("SecureJoin progress: %d%%", ev.progress // 10)
             if ev.progress == 1000:
-                _ensure_group_chat(rpc, accid, chat_id)
+                _ensure_group_chat_eventually(rpc, accid, chat_id)
                 return chat_id
             if ev.progress == 0:
                 raise AgentError("SecureJoin failed or was cancelled")
     raise AgentError(f"SecureJoin timed out after {_JOIN_TIMEOUT}s")
+
+
+def _on_securejoin_progress(bot: Bot, accid: int, event) -> None:
+    """Event-loop hook forwarding SecureJoin progress to the waiter thread."""
+    if event.kind != EventType.SECUREJOIN_JOINER_PROGRESS:
+        return
+    try:
+        _SECUREJOIN_PROGRESS.put_nowait(event.progress)
+    except queue.Full:
+        log.debug("SecureJoin progress queue full; dropping progress %s", event.progress)
+
+
+def _drain_securejoin_progress() -> None:
+    """Discard progress values left over from a previous SecureJoin."""
+    while True:
+        try:
+            _SECUREJOIN_PROGRESS.get_nowait()
+        except queue.Empty:
+            return
+
+
+def _await_securejoin(chat_id: int, on_done) -> None:
+    """Wait for progress events and invoke on_done(chat_id, error)."""
+    deadline = time.monotonic() + _JOIN_TIMEOUT
+    try:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                on_done(None, AgentError(f"SecureJoin timed out after {_JOIN_TIMEOUT}s"))
+                return
+            try:
+                progress = _SECUREJOIN_PROGRESS.get(timeout=remaining)
+            except queue.Empty:
+                on_done(None, AgentError(f"SecureJoin timed out after {_JOIN_TIMEOUT}s"))
+                return
+            log.debug("SecureJoin progress: %d%%", progress // 10)
+            if progress == 1000:
+                on_done(chat_id, None)
+                return
+            if progress == 0:
+                on_done(None, AgentError("SecureJoin failed or was cancelled"))
+                return
+    finally:
+        _SECUREJOIN_BUSY.release()
+
+
+def _securejoin_async(rpc: Rpc, accid: int, invite: str, on_done) -> int:
+    """Start a SecureJoin and report completion on a daemon waiter thread.
+
+    The event loop remains the only get_next_event() consumer; progress
+    events reach the waiter via _on_securejoin_progress and _SECUREJOIN_PROGRESS.
+    """
+    if not _SECUREJOIN_BUSY.acquire(blocking=False):
+        raise AgentError("Another SecureJoin is already in progress")
+    try:
+        _drain_securejoin_progress()
+        rpc.start_io(accid)
+        chat_id = rpc.secure_join(accid, invite)
+    except Exception:
+        _SECUREJOIN_BUSY.release()
+        raise
+    log.info("SecureJoin initiated (chat_id=%s), waiting in background…", chat_id)
+    threading.Thread(
+        target=_await_securejoin,
+        args=(chat_id, on_done),
+        name="securejoin-waiter",
+        daemon=True,
+    ).start()
+    return chat_id
 
 
 def _qr_inverted() -> bool:
@@ -797,6 +940,8 @@ def _build_parser() -> ArgumentParser:
 
 
 def main(argv: Optional[list] = None) -> None:
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGTERM, _sigterm_handler)
     parser = _build_parser()
     args = parser.parse_args(argv)
 
@@ -824,8 +969,8 @@ def main(argv: Optional[list] = None) -> None:
     accounts_dir = _accounts_dir(args.account_db)
     kwargs = {} if args.log_level == "debug" else {"stderr": subprocess.DEVNULL}
 
-    # Check if another process holds a lock
-    lock_file = _check_dcagent_lock(args.account_db)
+    # Acquire the account lock atomically
+    lock_file = _acquire_dcagent_lock(args.account_db)
     if lock_file:
         log.error("Could not acquire lock. Another dcagent process is running this account.")
         log.error("Lock file: %s", lock_file)
@@ -833,7 +978,6 @@ def main(argv: Optional[list] = None) -> None:
 
     try:
         global _LOCKED_ACCOUNT_DB
-        _write_dcagent_lock(args.account_db)
         _LOCKED_ACCOUNT_DB = args.account_db
         with IOTransport(accounts_dir=accounts_dir, **kwargs) as trans:
             rpc = Rpc(trans)

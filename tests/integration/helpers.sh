@@ -61,8 +61,8 @@ dump_logs() {
 }
 
 check_no_stale_locks() {
-    local owner_lock="$OWNER_DIR/accounts/.dcagent.lock"
-    local agent_lock="$AGENT_DIR/accounts/.dcagent.lock"
+    local owner_lock="$OWNER_DIR/.dcagent.lock"
+    local agent_lock="$AGENT_DIR/.dcagent.lock"
     local max_wait=5
     local elapsed=0
 

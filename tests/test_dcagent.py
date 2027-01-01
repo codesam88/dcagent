@@ -3,16 +3,20 @@
 import io
 import os
 import pwd
+import queue
 import re
 import socket
+import stat
 import struct
+import subprocess
 import sys
+import threading
 import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from deltachat2 import ChatType, JsonRpcError
+from deltachat2 import ChatType, EventType, JsonRpcError, SpecialContactId
 
 from dcagent.agent import (
     AlertState,
@@ -36,6 +40,7 @@ from dcagent.bot import (
     _get_account,
     _get_admin_chats,
     _get_alert_chats,
+    _get_alert_targets,
     _get_or_create_admin_chat,
     _get_or_create_alert_chat,
     _print_invite_link,
@@ -165,20 +170,6 @@ def test_parser_log_file_default():
 
 # AlertState / dedup
 # ---------------------------------------------------------------------------
-
-
-def test_alert_state_immediate_category():
-    """Category "" always sends, bypasses deduplication."""
-    alerts = AlertState()
-    text, reason, new_message = alerts.evaluate("", "urgent alert", 0.0, 1.0)
-    assert text == "urgent alert"
-    assert reason is None
-    assert new_message is None
-    alerts.commit("", None, 1.0, sent=True)
-
-    # Second call with same message should still send
-    text, reason, _ = alerts.evaluate("", "urgent alert", 0.0, 2.0)
-    assert text == "urgent alert"
 
 
 def test_alert_state_first_alert():
@@ -385,6 +376,31 @@ def test_get_alert_chats_multiple():
     assert _get_alert_chats(rpc, accid=1) == [5, 7, 9]
 
 
+def test_get_alert_chats_skips_invalid_token(caplog):
+    rpc = MagicMock()
+    rpc.get_config.return_value = "5,abc,7"
+    with caplog.at_level("WARNING"):
+        chats = _get_alert_chats(rpc, accid=1)
+    assert chats == [5, 7]
+    assert "abc" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("", []),
+        ("abc", []),
+        ("5,,7", [5, 7]),
+        ("5, 6 ,x", [5, 6]),
+        ("-3", [-3]),
+    ],
+)
+def test_get_alert_chats_malformed_values(raw, expected):
+    rpc = MagicMock()
+    rpc.get_config.return_value = raw
+    assert _get_alert_chats(rpc, accid=1) == expected
+
+
 def test_add_alert_chat_new():
     rpc = MagicMock()
     rpc.get_config.return_value = "5"
@@ -467,6 +483,31 @@ def test_get_or_create_admin_chat_creates_new():
 
 
 # ---------------------------------------------------------------------------
+# _get_alert_targets
+# ---------------------------------------------------------------------------
+
+
+def test_get_alert_targets_prefers_alert_chats():
+    rpc = MagicMock()
+    config = {"ui.admin_chats": "3,4", "ui.alert_chats": "42,43"}
+    rpc.get_config.side_effect = lambda accid, key: config.get(key, "")
+    assert _get_alert_targets(rpc, accid=1) == [42, 43]
+
+
+def test_get_alert_targets_falls_back_to_first_admin_chat():
+    rpc = MagicMock()
+    config = {"ui.admin_chats": "3,4", "ui.alert_chats": ""}
+    rpc.get_config.side_effect = lambda accid, key: config.get(key, "")
+    assert _get_alert_targets(rpc, accid=1) == [3]
+
+
+def test_get_alert_targets_empty_without_chats():
+    rpc = MagicMock()
+    rpc.get_config.return_value = ""
+    assert _get_alert_targets(rpc, accid=1) == []
+
+
+# ---------------------------------------------------------------------------
 # AgentError / _ensure_configured
 # ---------------------------------------------------------------------------
 
@@ -477,18 +518,22 @@ def test_ensure_configured_ok():
     _ensure_configured(rpc, accid=1)  # should not raise
 
 
-def test_ensure_configured_raises():
+def test_ensure_configured_raises(caplog):
     rpc = MagicMock()
     rpc.is_configured.return_value = False
-    with pytest.raises(AgentError, match="not configured"):
-        _ensure_configured(rpc, accid=1)
+    with caplog.at_level("WARNING"):
+        with pytest.raises(AgentError, match="not configured"):
+            _ensure_configured(rpc, accid=1)
+    assert "Delta Chat account not configured" in caplog.text
 
 
-def test_get_account_no_accounts_raises():
+def test_get_account_no_accounts_raises(caplog):
     rpc = MagicMock()
     rpc.get_all_account_ids.return_value = []
-    with pytest.raises(AgentError, match="No accounts"):
-        _get_account(rpc)
+    with caplog.at_level("WARNING"):
+        with pytest.raises(AgentError, match="No accounts"):
+            _get_account(rpc)
+    assert "no Delta Chat account registered" in caplog.text
 
 
 # ---------------------------------------------------------------------------
@@ -560,14 +605,57 @@ def test_socket_dispatch_alert_no_category():
 
 
 def test_socket_dispatch_alert_no_chats():
-    """Socket alert without configured alert chats should return error."""
+    """Socket alert without configured admin or alert chats should return error."""
     rpc = MagicMock()
     rpc.get_config.return_value = None
     alerts, status_state = _dispatch_state()
     result = _dispatch("alert disk 95% full", rpc, alerts=alerts, status_state=status_state)
-    assert result == "error: no alert chats configured"
+    assert result == "error: no admin or alert chats configured"
     assert alerts.messages == {}
     rpc.send_msg.assert_not_called()
+
+
+def test_socket_dispatch_alert_falls_back_to_first_admin_chat():
+    """Without alert chats, socket alerts go to the first admin chat."""
+    rpc = MagicMock()
+    config = {"ui.admin_chats": "5,7", "ui.alert_chats": ""}
+    rpc.get_config.side_effect = lambda accid, key: config.get(key, "")
+    alerts, status_state = _dispatch_state()
+    result = _dispatch("alert disk 95% full", rpc, alerts=alerts, status_state=status_state)
+    assert result == "ok: alert sent"
+    assert rpc.send_msg.call_count == 1
+    assert rpc.send_msg.call_args.args[1] == 5
+    assert "disk" in alerts.sent_at
+
+
+def test_socket_dispatch_alert_send_failure_not_marked_sent():
+    """A failed send is remembered but not marked sent, so a retry resends."""
+    rpc = MagicMock()
+    rpc.get_config.return_value = "42"
+    rpc.send_msg.side_effect = RuntimeError("boom")
+    alerts, status_state = _dispatch_state()
+    result = _dispatch("alert disk 95% full", rpc, alerts=alerts, status_state=status_state)
+    assert result == "error: failed to send alert to any chat"
+    assert "disk" not in alerts.sent_at
+    assert alerts.messages == {"disk": "95% full"}
+
+    rpc.send_msg.side_effect = None
+    rpc.send_msg.reset_mock()
+    retry = _dispatch("alert disk 95% full", rpc, alerts=alerts, status_state=status_state)
+    assert retry == "ok: alert sent"
+    rpc.send_msg.assert_called_once()
+
+
+def test_socket_dispatch_alert_partial_send_failure():
+    """Success to one of two chats records the send and returns ok."""
+    rpc = MagicMock()
+    rpc.get_config.return_value = "42,43"
+    rpc.send_msg.side_effect = [None, RuntimeError("boom")]
+    alerts, status_state = _dispatch_state()
+    result = _dispatch("alert disk 95% full", rpc, alerts=alerts, status_state=status_state)
+    assert result == "ok: alert sent"
+    assert "disk" in alerts.sent_at
+    assert rpc.send_msg.call_count == 2
 
 
 def test_socket_dispatch_status_success(monkeypatch):
@@ -854,6 +942,73 @@ def test_do_serve_sets_custom_download_limit(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# run_bot startup
+# ---------------------------------------------------------------------------
+
+
+class _StopRunBot(BaseException):
+    pass
+
+
+def _invoke_run_bot(monkeypatch, *, admin="", alert="", heartbeat=""):
+    """Run agent.run_bot with mocked rpc/config; stop at Bot.run_forever."""
+    import dcagent.agent as agent
+    import dcagent.bot as bot_module
+
+    config = {
+        "ui.admin_chats": admin,
+        "ui.alert_chats": alert,
+        "ui.heartbeat_chats": heartbeat,
+        "displayname": "TestBot",
+    }
+    rpc = MagicMock()
+    rpc.get_config.side_effect = lambda accid, key: config.get(key, "")
+    rpc.list_transports.return_value = [{"addr": "bot@example.com"}]
+
+    hb_state = MagicMock()
+    monkeypatch.setattr(agent._heartbeat, "HeartbeatState", MagicMock(return_value=hb_state))
+    monkeypatch.setattr(bot_module, "_refresh_admin_roster", lambda rpc, accid, force=False: set())
+
+    def _stop_run_forever(self, accid):
+        raise _StopRunBot()
+
+    monkeypatch.setattr(agent.Bot, "run_forever", _stop_run_forever)
+
+    try:
+        agent.run_bot(rpc, 1, listen_socket="", heartbeat_interval=30, testmode=False)
+    except _StopRunBot:
+        pass
+    return rpc, hb_state
+
+
+def test_run_bot_requires_admin_or_alert_chat(monkeypatch):
+    with pytest.raises(AgentError, match="no admin or alert chat"):
+        _invoke_run_bot(monkeypatch, admin="", alert="")
+
+
+def test_run_bot_alert_only_warns_about_missing_admin_chat(monkeypatch, caplog):
+    with caplog.at_level("WARNING", logger="dcagent.agent"):
+        rpc, _ = _invoke_run_bot(monkeypatch, admin="", alert="42")
+    assert "no admin chat registered" in caplog.text
+    rpc.send_msg.assert_called_once()
+    assert rpc.send_msg.call_args.args[1] == 42
+
+
+def test_run_bot_starts_heartbeat_when_chat_configured(monkeypatch, caplog):
+    with caplog.at_level("INFO", logger="dcagent.agent"):
+        _, hb_state = _invoke_run_bot(monkeypatch, admin="7", alert="42", heartbeat="9")
+    hb_state.start.assert_called_once()
+    assert "Heartbeat interval: 30s" in caplog.text
+
+
+def test_run_bot_skips_heartbeat_without_heartbeat_chat(monkeypatch, caplog):
+    with caplog.at_level("INFO", logger="dcagent.agent"):
+        _, hb_state = _invoke_run_bot(monkeypatch, admin="7", alert="42")
+    hb_state.start.assert_not_called()
+    assert "Heartbeat disabled" in caplog.text
+
+
+# ---------------------------------------------------------------------------
 # Socket hardening
 # ---------------------------------------------------------------------------
 
@@ -974,6 +1129,103 @@ def test_handle_client_processes_lines_and_quit():
 
 
 # ---------------------------------------------------------------------------
+# Socket listener setup
+# ---------------------------------------------------------------------------
+
+
+def test_create_unix_socket_replaces_stale_file(tmp_path):
+    import dcagent.agent as agent
+
+    path = tmp_path / "dcagent.sock"
+    path.write_text("stale")
+    sock = agent._create_unix_socket(str(path))
+    try:
+        mode = os.stat(path).st_mode
+        assert stat.S_ISSOCK(mode)
+        assert stat.S_IMODE(mode) == 0o660
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            client.connect(str(path))
+            conn, _ = sock.accept()
+            conn.close()
+        finally:
+            client.close()
+    finally:
+        sock.close()
+        os.remove(path)
+
+
+def test_socket_listener_retries_setup_with_backoff(tmp_path, monkeypatch):
+    import dcagent.agent as agent
+
+    class _StopRetry(BaseException):
+        pass
+
+    attempts = []
+    delays = []
+
+    def _fail_create(path):
+        attempts.append(path)
+        raise OSError("bind failed")
+
+    def _fake_sleep(delay):
+        delays.append(delay)
+        if len(delays) == 2:
+            raise _StopRetry()
+
+    monkeypatch.setattr(agent, "_create_unix_socket", _fail_create)
+    monkeypatch.setattr(agent.time, "sleep", _fake_sleep)
+
+    def _run():
+        try:
+            agent._socket_listener_unix(
+                str(tmp_path / "dcagent.sock"),
+                1,
+                MagicMock(),
+                {},
+                AlertState(),
+                StatusState(),
+            )
+        except _StopRetry:
+            pass
+
+    thread = threading.Thread(target=_run, daemon=True)
+    thread.start()
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert len(attempts) == 2
+    assert delays == [1.0, 2.0]
+
+
+def test_socket_listener_runs_accept_loop_after_setup(tmp_path, monkeypatch, caplog):
+    import dcagent.agent as agent
+
+    class _StopAccept(BaseException):
+        pass
+
+    class _FakeListener:
+        def __init__(self):
+            self.closed = False
+
+        def accept(self):
+            raise _StopAccept()
+
+        def close(self):
+            self.closed = True
+
+    fake = _FakeListener()
+    monkeypatch.setattr(agent, "_create_unix_socket", lambda path: fake)
+
+    path = str(tmp_path / "dcagent.sock")
+    with caplog.at_level("INFO", logger="dcagent.agent"):
+        with pytest.raises(_StopAccept):
+            agent._socket_listener_unix(path, 1, MagicMock(), {}, AlertState(), StatusState())
+
+    assert fake.closed
+    assert "Socket listener started on %s (unix)" % path in caplog.text
+
+
+# ---------------------------------------------------------------------------
 # Heartbeat sender authentication and state bound
 # ---------------------------------------------------------------------------
 
@@ -1048,6 +1300,30 @@ def test_heartbeat_last_seen_bound_evicts_oldest():
     assert "node0@example.com" not in state.last_seen
     assert "node1@example.com" in state.last_seen
     assert "new@example.com" in state.last_seen
+
+
+def test_heartbeat_next_seq_wraps():
+    from dcagent.heartbeat import HeartbeatState
+
+    state = HeartbeatState()
+    assert state._next_seq() == 1
+    state.seq = 999
+    assert state._next_seq() == 0
+    assert state._next_seq() == 1
+
+
+def test_forward_alert_falls_back_to_first_admin_chat():
+    from dcagent.heartbeat import HeartbeatState
+
+    rpc = MagicMock()
+    config = {"ui.admin_chats": "5,6", "ui.alert_chats": ""}
+    rpc.get_config.side_effect = lambda accid, key: config.get(key, "")
+    state = HeartbeatState()
+
+    state._forward_alert("⚠️ Node offline: node@example.com", 1, rpc)
+
+    assert rpc.send_msg.call_count == 1
+    assert rpc.send_msg.call_args.args[1] == 5
 
 
 # ---------------------------------------------------------------------------
@@ -1326,6 +1602,59 @@ def test_ensure_group_chat_rpc_error():
         _ensure_group_chat(rpc, 42, 7)
 
 
+def test_ensure_group_chat_eventually_retries(monkeypatch):
+    from dcagent.bot import _ensure_group_chat_eventually
+
+    monkeypatch.setattr("dcagent.bot.time.sleep", lambda _delay: None)
+    calls = []
+
+    def fake_ensure(rpc, accid, chat_id):
+        calls.append(chat_id)
+        if len(calls) == 1:
+            raise AgentError("not a writable group")
+
+    monkeypatch.setattr("dcagent.bot._ensure_group_chat", fake_ensure)
+    _ensure_group_chat_eventually(MagicMock(), 42, 7)
+    assert calls == [7, 7]
+
+
+def test_ensure_group_chat_eventually_exhausts_attempts(monkeypatch):
+    from dcagent import bot
+
+    monkeypatch.setattr(bot.time, "sleep", lambda _delay: None)
+    calls = []
+
+    def fake_ensure(rpc, accid, chat_id):
+        calls.append(chat_id)
+        raise AgentError("not a writable group")
+
+    monkeypatch.setattr(bot, "_ensure_group_chat", fake_ensure)
+    with pytest.raises(AgentError, match="not a writable group"):
+        bot._ensure_group_chat_eventually(MagicMock(), 42, 7)
+    assert len(calls) == bot._GROUP_CHAT_RETRY_ATTEMPTS
+
+
+def test_securejoin_retries_writable_check(monkeypatch):
+    from dcagent import bot
+
+    monkeypatch.setattr(bot.time, "sleep", lambda _delay: None)
+    rpc = MagicMock()
+    rpc.secure_join.return_value = 12
+    rpc.get_next_event.return_value = SimpleNamespace(
+        event={"kind": EventType.SECUREJOIN_JOINER_PROGRESS, "progress": 1000}
+    )
+    calls = []
+
+    def fake_ensure(rpc, accid, chat_id):
+        calls.append(chat_id)
+        if len(calls) == 1:
+            raise AgentError("not a writable group")
+
+    monkeypatch.setattr(bot, "_ensure_group_chat", fake_ensure)
+    assert bot._securejoin(rpc, 42, "https://i.delta.chat/#ABC") == 12
+    assert calls == [12, 12]
+
+
 @pytest.mark.parametrize(
     "func,config_key",
     [
@@ -1367,8 +1696,192 @@ def test_reply_graceful():
 
 
 # ---------------------------------------------------------------------------
+# Async SecureJoin
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def securejoin_module():
+    from dcagent import bot
+
+    bot._drain_securejoin_progress()
+    if bot._SECUREJOIN_BUSY.locked():
+        bot._SECUREJOIN_BUSY.release()
+    yield bot
+    bot._drain_securejoin_progress()
+    if bot._SECUREJOIN_BUSY.locked():
+        bot._SECUREJOIN_BUSY.release()
+
+
+def _feed_securejoin_progress(module, progress):
+    module._on_securejoin_progress(
+        None,
+        1,
+        SimpleNamespace(kind=EventType.SECUREJOIN_JOINER_PROGRESS, progress=progress),
+    )
+
+
+def _wait_lock_released(lock, timeout=2.0):
+    deadline = time.monotonic() + timeout
+    while not lock.acquire(blocking=False):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.005)
+    lock.release()
+    return True
+
+
+def test_securejoin_async_success(securejoin_module, monkeypatch):
+    monkeypatch.setattr(securejoin_module, "_JOIN_TIMEOUT", 2.0)
+    rpc = MagicMock()
+    rpc.secure_join.return_value = 12
+    done = threading.Event()
+    result = {}
+
+    def on_done(chat_id, error):
+        result["chat_id"] = chat_id
+        result["error"] = error
+        done.set()
+
+    chat_id = securejoin_module._securejoin_async(rpc, 42, "https://i.delta.chat/#ABC", on_done)
+    assert chat_id == 12
+    rpc.start_io.assert_called_once_with(42)
+    rpc.secure_join.assert_called_once_with(42, "https://i.delta.chat/#ABC")
+
+    _feed_securejoin_progress(securejoin_module, 1000)
+    assert done.wait(2.0)
+    assert result == {"chat_id": 12, "error": None}
+
+
+def test_securejoin_async_failure(securejoin_module, monkeypatch):
+    monkeypatch.setattr(securejoin_module, "_JOIN_TIMEOUT", 2.0)
+    rpc = MagicMock()
+    rpc.secure_join.return_value = 12
+    done = threading.Event()
+    result = {}
+
+    def on_done(chat_id, error):
+        result["chat_id"] = chat_id
+        result["error"] = error
+        done.set()
+
+    securejoin_module._securejoin_async(rpc, 42, "https://i.delta.chat/#ABC", on_done)
+    _feed_securejoin_progress(securejoin_module, 0)
+    assert done.wait(2.0)
+    assert result["chat_id"] is None
+    assert isinstance(result["error"], AgentError)
+    assert "failed" in str(result["error"]).lower()
+
+
+def test_securejoin_async_timeout(securejoin_module, monkeypatch):
+    monkeypatch.setattr(securejoin_module, "_JOIN_TIMEOUT", 0.05)
+    rpc = MagicMock()
+    rpc.secure_join.return_value = 12
+    done = threading.Event()
+    result = {}
+
+    def on_done(chat_id, error):
+        result["chat_id"] = chat_id
+        result["error"] = error
+        done.set()
+
+    securejoin_module._securejoin_async(rpc, 42, "https://i.delta.chat/#ABC", on_done)
+    assert done.wait(2.0)
+    assert result["chat_id"] is None
+    assert isinstance(result["error"], AgentError)
+    assert "timed out" in str(result["error"]).lower()
+
+
+def test_securejoin_async_rejects_concurrent(securejoin_module):
+    assert securejoin_module._SECUREJOIN_BUSY.acquire(blocking=False)
+    rpc = MagicMock()
+    with pytest.raises(AgentError, match="already in progress"):
+        securejoin_module._securejoin_async(rpc, 42, "https://i.delta.chat/#ABC", lambda c, e: None)
+    rpc.start_io.assert_not_called()
+    rpc.secure_join.assert_not_called()
+
+
+def test_on_securejoin_progress_forwards_progress(securejoin_module):
+    securejoin_module._on_securejoin_progress(None, 1, SimpleNamespace(kind=EventType.INFO, progress=500))
+    with pytest.raises(queue.Empty):
+        securejoin_module._SECUREJOIN_PROGRESS.get_nowait()
+    _feed_securejoin_progress(securejoin_module, 1000)
+    assert securejoin_module._SECUREJOIN_PROGRESS.get_nowait() == 1000
+
+
+@pytest.mark.parametrize("progress", [1000, 0, None], ids=["success", "failure", "timeout"])
+def test_securejoin_async_releases_lock(securejoin_module, monkeypatch, progress):
+    if progress is None:
+        monkeypatch.setattr(securejoin_module, "_JOIN_TIMEOUT", 0.05)
+    else:
+        monkeypatch.setattr(securejoin_module, "_JOIN_TIMEOUT", 2.0)
+    rpc = MagicMock()
+    rpc.secure_join.return_value = 12
+    done = threading.Event()
+    securejoin_module._securejoin_async(rpc, 42, "https://i.delta.chat/#ABC", lambda chat_id, error: done.set())
+    if progress is not None:
+        _feed_securejoin_progress(securejoin_module, progress)
+    assert done.wait(2.0)
+    assert _wait_lock_released(securejoin_module._SECUREJOIN_BUSY)
+
+
+@pytest.mark.parametrize(
+    "handler_name,command,kind,add_name",
+    [
+        ("_on_alert", "/alert", "alert", "_add_alert_chat"),
+        ("_on_admin", "/admin", "admin", "_add_admin_chat"),
+        ("_on_heartbeat", "/heartbeat", "heartbeat", "_add_heartbeat_chat"),
+    ],
+)
+def test_join_command_uses_async_securejoin(securejoin_module, monkeypatch, handler_name, command, kind, add_name):
+    import dcagent.agent as agent
+
+    monkeypatch.setattr("dcagent.bot._is_authorized_admin", lambda rpc, accid, chat_id, from_id: True)
+    captured = {}
+
+    def fake_async(rpc, accid, invite, on_done):
+        captured["invite"] = invite
+        captured["on_done"] = on_done
+        return 12
+
+    monkeypatch.setattr(securejoin_module, "_securejoin_async", fake_async)
+    monkeypatch.setattr(securejoin_module, "_ensure_group_chat", lambda rpc, accid, chat_id: None)
+    added = []
+    monkeypatch.setattr(securejoin_module, add_name, lambda rpc, accid, chat_id: added.append(chat_id))
+    bot = MagicMock()
+    event = MagicMock()
+    event.msg.chat_id = 5
+    event.msg.from_id = 10
+    event.msg.text = f"{command} https://i.delta.chat/#ABC"
+
+    getattr(agent, handler_name)(bot, accid=1, event=event)
+
+    assert captured["invite"] == "https://i.delta.chat/#ABC"
+    bot.rpc.get_next_event.assert_not_called()
+    replies = [c.args[2].text for c in bot.rpc.send_msg.call_args_list]
+    assert replies == [f"⏳ Joining {kind} chat…"]
+
+    captured["on_done"](12, None)
+    assert added == [12]
+    replies = [c.args[2].text for c in bot.rpc.send_msg.call_args_list]
+    assert replies[-1] == f"✓ Joined {kind} chat (chat_id=12)"
+
+    captured["on_done"](None, AgentError("boom"))
+    replies = [c.args[2].text for c in bot.rpc.send_msg.call_args_list]
+    assert replies[-1] == "❌ Error: boom"
+
+
+# ---------------------------------------------------------------------------
 # Admin roster
 # ---------------------------------------------------------------------------
+
+
+def test_parse_admin_contacts_skips_malformed_and_specials():
+    from dcagent import bot
+
+    raw = f"10, abc, {SpecialContactId.LAST_SPECIAL}, 11"
+    assert bot._parse_admin_contacts(raw) == {10, 11}
+    assert bot._parse_admin_contacts(None) == set()
 
 
 def test_refresh_admin_roster_enrollment(monkeypatch):
@@ -1579,6 +2092,10 @@ def test_on_leave_removes_and_refreshes(monkeypatch):
     _on_leave(bot, accid=1, event=event)
     calls = [c.args for c in bot.rpc.set_config.call_args_list]
     assert any("ui.heartbeat_chats" in str(c) for c in calls)
+    remove_calls = bot.rpc.remove_contact_from_chat.call_args_list
+    assert len(remove_calls) == 1
+    assert remove_calls[0].args[:2] == (1, 7)
+    assert remove_calls[0].args[2] is SpecialContactId.SELF
 
 
 def test_roster_ttl_expiry(monkeypatch):
@@ -1612,3 +2129,144 @@ def test_admin_roster_change_clears_cache(monkeypatch):
     bot._ADMIN_ROSTER_CACHE[42] = (time.monotonic(), frozenset({10}))
     _on_admin_roster_change(MagicMock(), 42, MagicMock())
     assert 42 not in bot._ADMIN_ROSTER_CACHE
+
+
+# ---------------------------------------------------------------------------
+# Account lock
+# ---------------------------------------------------------------------------
+
+
+def _unused_pid() -> int:
+    for pid in range(4_000_000, 4_000_100):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return pid
+        except PermissionError:
+            continue
+    raise AssertionError("no unused PID found")
+
+
+def test_acquire_lock_concurrent(tmp_path):
+    from dcagent import bot
+
+    lock_file = bot._get_dcagent_lock_file(str(tmp_path))
+    os.makedirs(os.path.dirname(lock_file), exist_ok=True)
+    barrier = threading.Barrier(2)
+    results: list[str | None] = []
+    errors: list[BaseException] = []
+
+    def worker() -> None:
+        try:
+            barrier.wait()
+            results.append(bot._acquire_dcagent_lock(str(tmp_path)))
+        except BaseException as exc:  # pragma: no cover
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert errors == []
+    assert results.count(None) == 1
+    assert results.count(lock_file) == 1
+
+
+def test_acquire_lock_recovers_stale(tmp_path):
+    from dcagent import bot
+
+    lock_file = bot._get_dcagent_lock_file(str(tmp_path))
+    os.makedirs(os.path.dirname(lock_file), exist_ok=True)
+    with open(lock_file, "w") as f:
+        f.write(str(_unused_pid()))
+
+    assert bot._acquire_dcagent_lock(str(tmp_path)) is None
+    with open(lock_file) as f:
+        assert int(f.read().strip()) == os.getpid()
+
+
+def test_acquire_lock_live_holder(tmp_path):
+    from dcagent import bot
+
+    lock_file = bot._get_dcagent_lock_file(str(tmp_path))
+    os.makedirs(os.path.dirname(lock_file), exist_ok=True)
+    original = f" {os.getpid()} \n"
+    with open(lock_file, "w") as f:
+        f.write(original)
+
+    assert bot._acquire_dcagent_lock(str(tmp_path)) == lock_file
+    with open(lock_file) as f:
+        assert f.read() == original
+
+
+def test_acquire_lock_recovers_corrupt(tmp_path):
+    from dcagent import bot
+
+    lock_file = bot._get_dcagent_lock_file(str(tmp_path))
+    os.makedirs(os.path.dirname(lock_file), exist_ok=True)
+    with open(lock_file, "w") as f:
+        f.write("not-a-pid")
+
+    assert bot._acquire_dcagent_lock(str(tmp_path)) is None
+    with open(lock_file) as f:
+        assert int(f.read().strip()) == os.getpid()
+
+
+def test_lock_file_outside_core_accounts_dir(tmp_path):
+    from dcagent import bot
+
+    accounts_dir = bot._accounts_dir(str(tmp_path))
+    lock_file = bot._get_dcagent_lock_file(str(tmp_path))
+
+    assert lock_file == str(tmp_path / ".dcagent.lock")
+    assert os.path.commonpath([lock_file, accounts_dir]) != accounts_dir
+    assert not os.path.exists(accounts_dir)
+
+
+def test_acquire_lock_does_not_create_accounts_dir(tmp_path):
+    from dcagent import bot
+
+    assert bot._acquire_dcagent_lock(str(tmp_path)) is None
+    assert os.path.exists(tmp_path / ".dcagent.lock")
+    assert not os.path.exists(tmp_path / "accounts")
+
+
+# ---------------------------------------------------------------------------
+# Import-time signal registration
+# ---------------------------------------------------------------------------
+
+
+def test_import_bot_off_main_thread():
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    script = (
+        "import threading\n"
+        "errors = []\n"
+        "def _run():\n"
+        "    try:\n"
+        "        import dcagent.bot\n"
+        "    except BaseException as exc:\n"
+        "        errors.append(repr(exc))\n"
+        "t = threading.Thread(target=_run)\n"
+        "t.start()\n"
+        "t.join()\n"
+        "assert not errors, errors\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_main_registers_sigterm_handler(monkeypatch):
+    import dcagent.bot as bot
+
+    registered = []
+    monkeypatch.setattr(bot.signal, "signal", lambda sig, handler: registered.append((sig, handler)))
+    with pytest.raises(SystemExit):
+        bot.main([])
+    assert registered == [(bot.signal.SIGTERM, bot._sigterm_handler)]
