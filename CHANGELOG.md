@@ -5,9 +5,33 @@ All notable changes to dcagent are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-> **Note:** dcagent is still in pre-release development.
-
 ## [Unreleased]
+
+## [0.2.0] - 2027-01-01
+
+Stable release of the 0.2.0 line; the `0.2.0-pre*` and `0.2.0-rc*` sections
+below record the incremental pre-release history.
+
+### Added
+- `dcagent-http-bridge` and Home Assistant examples for alerts/status and action triggers over HTTP/MQTT.
+- Man page, Debian/Ubuntu packages (amd64/arm64), systemd unit, and `/etc/default/dcagent`.
+- Root action scripts, the `dcagent-run-actions` cron helper, and packaged `dcagent-send`.
+- Alert repeat throttle (`--dedup`), global alert caps, and per-key status throttle (`DCAGENT_STATUS_DEDUP`).
+- Scannable QR codes with invite links; roster-based admin authorization; `/chats` listing.
+- Alerts fall back to the first admin chat when no alert chat is configured; `serve` validates that an admin or alert chat exists; the heartbeat sender starts only when a heartbeat chat is configured.
+
+### Changed
+- External command transport moved from a named pipe to a Unix domain socket.
+- Admin/alert/heartbeat join targets restricted to writable groups; read-only channels and 1:1 chats rejected.
+- Deduplication and rate limiting moved into the agent core.
+- `deltachat-rpc-server` bumped to 2.73.0; managed chat lists cached and `selfstatus` writes deduplicated.
+- Release hardening: prerelease detection, `SHA256SUMS`, changelog-driven notes, SLSA provenance, and `actionlint`/`zizmor` linting.
+
+### Fixed
+- Startup hang caused by the account lock being written inside the core accounts dir; lock acquisition is now atomic with stale/corrupt recovery.
+- SecureJoin no longer blocks the event loop; a just-joined group that is momentarily unwritable is retried.
+- Alerts commit only after delivery; tolerant `ui.*_chats` parsing; socket-listener setup retry; SIGTERM handler installed in `main()`.
+- `setup.sh` installs example actions from the correct path and preserves account data on uninstall unless `--purge-home`.
 
 ## [0.2.0-rc10] - 2027-01-01
 
