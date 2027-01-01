@@ -2161,6 +2161,25 @@ def test_acquire_lock_recovers_corrupt(tmp_path):
         assert int(f.read().strip()) == os.getpid()
 
 
+def test_lock_file_outside_core_accounts_dir(tmp_path):
+    from dcagent import bot
+
+    accounts_dir = bot._accounts_dir(str(tmp_path))
+    lock_file = bot._get_dcagent_lock_file(str(tmp_path))
+
+    assert lock_file == str(tmp_path / ".dcagent.lock")
+    assert os.path.commonpath([lock_file, accounts_dir]) != accounts_dir
+    assert not os.path.exists(accounts_dir)
+
+
+def test_acquire_lock_does_not_create_accounts_dir(tmp_path):
+    from dcagent import bot
+
+    assert bot._acquire_dcagent_lock(str(tmp_path)) is None
+    assert os.path.exists(tmp_path / ".dcagent.lock")
+    assert not os.path.exists(tmp_path / "accounts")
+
+
 # ---------------------------------------------------------------------------
 # Import-time signal registration
 # ---------------------------------------------------------------------------

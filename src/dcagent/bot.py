@@ -110,15 +110,18 @@ class AgentError(Exception):
 
 
 def _accounts_dir(config_dir: str) -> str:
-    accounts_dir = os.path.join(config_dir, "accounts")
-    os.makedirs(accounts_dir, exist_ok=True)
-    return accounts_dir
+    os.makedirs(config_dir, exist_ok=True)
+    return os.path.join(config_dir, "accounts")
 
 
 def _get_dcagent_lock_file(account_db: str) -> str:
-    """Get path to dcagent's own lock file for this account."""
-    accounts_dir = _accounts_dir(account_db)
-    return os.path.join(accounts_dir, ".dcagent.lock")
+    """Get path to dcagent's own lock file for this account.
+
+    The lock lives in the config dir, not the core accounts dir: the core
+    refuses to start when DC_ACCOUNTS_PATH is non-empty.
+    """
+    os.makedirs(account_db, exist_ok=True)
+    return os.path.join(account_db, ".dcagent.lock")
 
 
 def _remove_dcagent_lock(account_db: str) -> None:
