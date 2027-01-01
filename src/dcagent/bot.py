@@ -38,7 +38,7 @@ from typing import Optional
 
 import qrcode
 from appdirs import user_config_dir
-from deltachat2 import Bot, CoreEvent, EventType, IOTransport, JsonRpcError, Rpc
+from deltachat2 import Bot, ChatType, CoreEvent, EventType, IOTransport, JsonRpcError, Rpc, SpecialContactId
 
 APP_NAME = "dcagent"
 _JOIN_TIMEOUT = 60
@@ -46,6 +46,10 @@ _INIT_TIMEOUT = 120
 # Soft target for the rendered QR width. Very long invite URLs can exceed it
 # because the quiet-zone border is never reduced below 1 module.
 _QR_TARGET_WIDTH = 58
+
+_ADMIN_ROSTER_TTL = 5.0
+_ADMIN_ROSTER_CACHE: dict[int, tuple[float, frozenset[int]]] = {}
+_ADMIN_CONTACTS_KEY = "ui.admin_contacts"
 
 log = logging.getLogger(__name__)
 
@@ -226,6 +230,7 @@ def _add_admin_chat(rpc: Rpc, accid: int, chat_id: int) -> None:
         chats.append(chat_id)
     rpc.set_config(accid, "ui.admin_chats", ",".join(str(c) for c in chats))
     _invalidate_chat_cache(accid, "ui.admin_chats")
+    _invalidate_admin_roster(accid)
 
 
 def _get_alert_chats(rpc: Rpc, accid: int) -> list[int]:
@@ -274,6 +279,127 @@ def _get_or_create_heartbeat_chat(rpc: Rpc, accid: int) -> int:
     return chatid
 
 
+def _normalize_addr(addr: str) -> str:
+    return (addr or "").strip().lower()
+
+
+def _parse_admin_contacts(raw: str | None) -> set[int]:
+    result: set[int] = set()
+    for part in (raw or "").replace(",", " ").split():
+        try:
+            cid = int(part)
+        except (TypeError, ValueError):
+            continue
+        if cid > SpecialContactId.LAST_SPECIAL:
+            result.add(cid)
+    return result
+
+
+def _stored_admin_contacts(rpc: Rpc, accid: int) -> set[int]:
+    try:
+        return _parse_admin_contacts(rpc.get_config(accid, _ADMIN_CONTACTS_KEY))
+    except JsonRpcError:
+        return set()
+
+
+def _group_member_state(rpc: Rpc, accid: int, chat_id: int) -> tuple[str, list[int]]:
+    try:
+        full = rpc.get_full_chat_by_id(accid, chat_id)
+    except JsonRpcError as exc:
+        log.warning("Cannot read chat #%d: %s", chat_id, exc)
+        return ("error", [])
+    if getattr(full, "chat_type", None) != ChatType.GROUP:
+        return ("invalid", [])
+    if not getattr(full, "self_in_group", False):
+        return ("invalid", [])
+    if not getattr(full, "can_send", False):
+        return ("invalid", [])
+    ids = getattr(full, "contact_ids", None) or []
+    return ("writable", [cid for cid in ids if cid > SpecialContactId.LAST_SPECIAL])
+
+
+def _refresh_admin_roster(rpc: Rpc, accid: int, force: bool = False) -> set[int]:
+    now = time.monotonic()
+    cached = _ADMIN_ROSTER_CACHE.get(accid)
+    if not force and cached is not None and now - cached[0] < _ADMIN_ROSTER_TTL:
+        return set(cached[1])
+    contacts: set[int] = set()
+    had_error = False
+    try:
+        for chat_id in _get_admin_chats(rpc, accid):
+            state, member_ids = _group_member_state(rpc, accid, chat_id)
+            if state == "error":
+                had_error = True
+                break
+            if state != "writable":
+                continue
+            contacts.update(member_ids)
+        if had_error:
+            log.warning("Admin roster refresh aborted due to chat read error; keeping previous roster")
+            stored = _stored_admin_contacts(rpc, accid)
+            return set(cached[1]) if cached is not None else stored
+        stored = _stored_admin_contacts(rpc, accid)
+        if contacts != stored:
+            try:
+                rpc.set_config(accid, _ADMIN_CONTACTS_KEY, ",".join(str(c) for c in sorted(contacts)))
+            except JsonRpcError as exc:
+                log.warning("Cannot persist admin roster: %s", exc)
+        _ADMIN_ROSTER_CACHE[accid] = (now, frozenset(contacts))
+        return contacts
+    except Exception as exc:
+        log.warning("Admin roster refresh failed: %s", exc)
+        stored = _stored_admin_contacts(rpc, accid)
+        return set(cached[1]) if cached is not None else stored
+
+
+def _invalidate_admin_roster(accid: int) -> None:
+    _ADMIN_ROSTER_CACHE.pop(accid, None)
+
+
+def _get_admin_roster(rpc: Rpc, accid: int) -> set[int]:
+    try:
+        return _refresh_admin_roster(rpc, accid)
+    except Exception as exc:
+        log.warning("Admin roster unavailable: %s", exc)
+        return _stored_admin_contacts(rpc, accid)
+
+
+def _is_admin_sender(rpc: Rpc, accid: int, from_id) -> bool:
+    if not isinstance(from_id, int) or from_id <= SpecialContactId.LAST_SPECIAL:
+        return False
+    try:
+        roster = _get_admin_roster(rpc, accid)
+    except Exception as exc:
+        log.warning("Admin roster check failed: %s", exc)
+        roster = _stored_admin_contacts(rpc, accid)
+    return from_id in roster
+
+
+def _is_authorized_admin(rpc: Rpc, accid: int, chat_id: int, from_id) -> bool:
+    try:
+        if chat_id not in _get_admin_chats(rpc, accid):
+            return False
+    except Exception as exc:
+        log.warning("Cannot read admin chats for authorization: %s", exc)
+        return False
+    return _is_admin_sender(rpc, accid, from_id)
+
+
+def _is_group_member(rpc: Rpc, accid: int, chat_id: int, from_id) -> bool:
+    state, member_ids = _group_member_state(rpc, accid, chat_id)
+    if state != "writable":
+        return False
+    if not isinstance(from_id, int) or from_id <= SpecialContactId.LAST_SPECIAL:
+        return False
+    return from_id in member_ids
+
+
+def _ensure_group_chat(rpc: Rpc, accid: int, chat_id: int) -> None:
+    state, _ = _group_member_state(rpc, accid, chat_id)
+    if state != "writable":
+        raise AgentError(f"Chat#{chat_id} is not a writable group; use a private group instead")
+
+
 def _securejoin(rpc: Rpc, accid: int, invite: str) -> int:
     """Perform a SecureJoin handshake and return the resulting chat ID."""
     rpc.start_io(accid)
@@ -287,6 +413,7 @@ def _securejoin(rpc: Rpc, accid: int, invite: str) -> int:
         if ev.kind == EventType.SECUREJOIN_JOINER_PROGRESS:
             log.debug("SecureJoin progress: %d%%", ev.progress // 10)
             if ev.progress == 1000:
+                _ensure_group_chat(rpc, accid, chat_id)
                 return chat_id
             if ev.progress == 0:
                 raise AgentError("SecureJoin failed or was cancelled")

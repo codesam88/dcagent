@@ -78,7 +78,10 @@ class HeartbeatState:
             return
         for chat_id in chat_ids:
             log.debug("Heartbeat alert to chat %d: %r", chat_id, text[:80])
-            rpc.send_msg(accid, chat_id, MsgData(text=text))
+            try:
+                rpc.send_msg(accid, chat_id, MsgData(text=text))
+            except Exception as exc:
+                log.warning("Failed to send heartbeat alert to chat %d: %s", chat_id, exc)
 
     def sender_thread(self, rpc: Rpc, accid: int, our_addr: str) -> None:
         """Periodically broadcast a heartbeat and check for offline/recovered nodes."""
@@ -124,6 +127,9 @@ class HeartbeatState:
         def _on_heartbeat(bot: Bot, accid: int, event) -> None:
             msg = event.msg
             if msg.chat_id not in _bot._get_heartbeat_chats(bot.rpc, accid):
+                return
+            if not _bot._is_group_member(bot.rpc, accid, msg.chat_id, msg.from_id):
+                log.warning("Ignoring heartbeat from non-member contact %s in chat %s", msg.from_id, msg.chat_id)
                 return
             parts = (msg.text or "").split()
             if len(parts) < 3 or parts[0] != "tick":

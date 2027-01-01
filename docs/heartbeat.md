@@ -30,7 +30,8 @@ tick bot@example.com(agent) 42
 The `addr` in the payload is informational only: receivers derive the sender
 address from the authenticated Delta Chat contact (`msg.from_id` via
 `get_contact`) and use that as the `last_seen` key. Heartbeats from outside
-configured heartbeat chats are ignored. The number of tracked nodes is bounded
+configured heartbeat chats, or from senders who are not current members of the
+configured heartbeat chat, are ignored. The number of tracked nodes is bounded
 (default 256; the oldest entry is evicted when full).
 
 ## Timing

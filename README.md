@@ -151,6 +151,29 @@ colors; the inverted style may not scan in apps that only read
 standard-polarity QR codes. All accounts present in any admin chat are
 considered admins. Multiple admin chats are supported.
 
+A command is accepted only if it originates in a configured admin chat AND its
+sender (`msg.from_id`) is an enrolled admin. Enrolled admins are current members
+of configured admin groups, tracked by Delta Chat contact ID in
+`ui.admin_contacts`; names and addresses are resolved for display only. The
+roster is reconciled at startup, every 5 s (TTL), on CHAT_MODIFIED /
+CONTACTS_CHANGED events, and on `/chats`; `/chats` lists managed chats by name
+and ID and enrolled admins as `Name <address>`. Existing installs migrate
+automatically: current members of existing `ui.admin_chats` populate the roster
+at the first refresh; legacy 1:1 or broadcast admin entries contribute nothing
+and should be replaced by group joins.
+
+Admin/alert/heartbeat targets must be private groups the bot can post in: a
+Delta Chat channel the bot joins is read-only from its side and is rejected.
+Join an existing group with `uv run dcagent admin <invite>` (likewise `alert`,
+`heartbeat`) or by sending `/admin <invite>` from an existing admin chat
+(likewise `/alert`, `/heartbeat`). A shared group is the recommended alert
+target for multiple bots and is required for a joint heartbeat group where
+bots monitor each other.
+
+Bot-created chats are protected groups named after the bot's display name; they
+can be renamed in the Delta Chat client (group profile -> edit name). dcagent
+identifies chats by ID, so renaming needs no reconfiguration.
+
 ### 5. Start the agent
 
 ```bash
@@ -163,13 +186,18 @@ Once the bot is running, chat commands are available from an admin chat. See [Co
 
 Alert chats receive all notifications from monitoring scripts. Admins can use the
 `/alert` chat command to create or join alert chats. The bot's alert group is
-typically named after the bot (e.g. `My Agent alerts`).
+typically named after the bot (e.g. `My Agent alerts`). Targets must be private
+groups the bot can post in (see section 4); join one with `uv run dcagent alert
+<invite>` or `/alert <invite>`. A shared group is recommended when several bots
+send alerts.
 
 ### 7. Set up heartbeat monitoring (optional)
 
 Multiple agents can monitor each other's liveness by joining a shared heartbeat
 group. Use the `/heartbeat` chat command (admin only) to create or join a
-heartbeat chat. Once connected, agents periodically broadcast heartbeats. If a
+heartbeat chat. Targets must be private groups the bot can post in (see section 4);
+join one with `uv run dcagent heartbeat <invite>` or `/heartbeat <invite>`.
+Once connected, agents periodically broadcast heartbeats. If a
 node stops responding, the master node sends an offline alert to all alert chats.
 Recovery is also detected and alerted. See [docs/heartbeat.md](docs/heartbeat.md)
 for the full protocol spec.

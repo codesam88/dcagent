@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Roster-based admin authorization: admins are tracked by Delta Chat contact ID, reconciled from configured admin groups; commands require a configured admin-chat origin.
+- `/chats` now lists managed chat names and enrolled admins with handles.
+- Documentation for joining existing private groups from the CLI or chat commands, sharing alert/heartbeat groups across bots, and renaming bot-created groups.
+
+### Changed
+- Admin/alert/heartbeat join targets are restricted to writable groups.
+
+### Fixed
+- Read-only broadcast channels and 1:1 chats are rejected when joining admin/alert/heartbeat chats.
+- Stale admin configuration is reconciled at startup, periodically, and on chat/contact changes.
+- Command replies and heartbeat alert forwarding now log and skip chats that cannot be sent to instead of failing.
+
 ## [0.2.0-rc8] - 2027-01-01
 
 ### Added
