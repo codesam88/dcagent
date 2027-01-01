@@ -28,6 +28,7 @@ Socket input format:
 import atexit
 import logging
 import os
+import queue
 import signal
 import subprocess
 import sys
@@ -432,6 +433,11 @@ def _ensure_group_chat(rpc: Rpc, accid: int, chat_id: int) -> None:
         raise AgentError(f"Chat#{chat_id} is not a writable group; use a private group instead")
 
 
+# SecureJoin progress forwarded from the event-loop hook to the waiter thread.
+_SECUREJOIN_PROGRESS: "queue.Queue[int]" = queue.Queue(maxsize=8)
+_SECUREJOIN_BUSY = threading.Lock()
+
+
 def _securejoin(rpc: Rpc, accid: int, invite: str) -> int:
     """Perform a SecureJoin handshake and return the resulting chat ID."""
     rpc.start_io(accid)
@@ -450,6 +456,75 @@ def _securejoin(rpc: Rpc, accid: int, invite: str) -> int:
             if ev.progress == 0:
                 raise AgentError("SecureJoin failed or was cancelled")
     raise AgentError(f"SecureJoin timed out after {_JOIN_TIMEOUT}s")
+
+
+def _on_securejoin_progress(bot: Bot, accid: int, event) -> None:
+    """Event-loop hook forwarding SecureJoin progress to the waiter thread."""
+    if event.kind != EventType.SECUREJOIN_JOINER_PROGRESS:
+        return
+    try:
+        _SECUREJOIN_PROGRESS.put_nowait(event.progress)
+    except queue.Full:
+        log.debug("SecureJoin progress queue full; dropping progress %s", event.progress)
+
+
+def _drain_securejoin_progress() -> None:
+    """Discard progress values left over from a previous SecureJoin."""
+    while True:
+        try:
+            _SECUREJOIN_PROGRESS.get_nowait()
+        except queue.Empty:
+            return
+
+
+def _await_securejoin(chat_id: int, on_done) -> None:
+    """Wait for progress events and invoke on_done(chat_id, error)."""
+    deadline = time.monotonic() + _JOIN_TIMEOUT
+    try:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                on_done(None, AgentError(f"SecureJoin timed out after {_JOIN_TIMEOUT}s"))
+                return
+            try:
+                progress = _SECUREJOIN_PROGRESS.get(timeout=remaining)
+            except queue.Empty:
+                on_done(None, AgentError(f"SecureJoin timed out after {_JOIN_TIMEOUT}s"))
+                return
+            log.debug("SecureJoin progress: %d%%", progress // 10)
+            if progress == 1000:
+                on_done(chat_id, None)
+                return
+            if progress == 0:
+                on_done(None, AgentError("SecureJoin failed or was cancelled"))
+                return
+    finally:
+        _SECUREJOIN_BUSY.release()
+
+
+def _securejoin_async(rpc: Rpc, accid: int, invite: str, on_done) -> int:
+    """Start a SecureJoin and report completion on a daemon waiter thread.
+
+    The event loop remains the only get_next_event() consumer; progress
+    events reach the waiter via _on_securejoin_progress and _SECUREJOIN_PROGRESS.
+    """
+    if not _SECUREJOIN_BUSY.acquire(blocking=False):
+        raise AgentError("Another SecureJoin is already in progress")
+    try:
+        _drain_securejoin_progress()
+        rpc.start_io(accid)
+        chat_id = rpc.secure_join(accid, invite)
+    except Exception:
+        _SECUREJOIN_BUSY.release()
+        raise
+    log.info("SecureJoin initiated (chat_id=%s), waiting in background…", chat_id)
+    threading.Thread(
+        target=_await_securejoin,
+        args=(chat_id, on_done),
+        name="securejoin-waiter",
+        daemon=True,
+    ).start()
+    return chat_id
 
 
 def _qr_inverted() -> bool:

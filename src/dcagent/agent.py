@@ -574,6 +574,45 @@ def _on_version(bot: Bot, accid: int, event) -> None:
     _reply(bot, accid, msg.chat_id, f"dcagent {version}")
 
 
+def _finish_chat_join(
+    bot: Bot,
+    accid: int,
+    reply_chat_id: int,
+    kind: str,
+    add_chat,
+    chat_id: int | None,
+    error: Exception | None,
+) -> None:
+    """Validate and record a joined chat, then reply with success or error."""
+    if error is not None:
+        log.error("Error joining %s chat: %s", kind, error)
+        _reply(bot, accid, reply_chat_id, f"❌ Error: {error}")
+        return
+    try:
+        _bot._ensure_group_chat(bot.rpc, accid, chat_id)
+        add_chat(bot.rpc, accid, chat_id)
+    except Exception as exc:
+        log.exception("Error adding joined %s chat", kind)
+        _reply(bot, accid, reply_chat_id, f"❌ Error: {exc}")
+        return
+    _reply(bot, accid, reply_chat_id, f"✓ Joined {kind} chat (chat_id={chat_id})")
+
+
+def _start_chat_join(bot: Bot, accid: int, reply_chat_id: int, kind: str, invite: str, add_chat) -> None:
+    """Start an async SecureJoin for a chat command and acknowledge immediately."""
+
+    def on_done(chat_id, error):
+        _finish_chat_join(bot, accid, reply_chat_id, kind, add_chat, chat_id, error)
+
+    try:
+        _bot._securejoin_async(bot.rpc, accid, invite, on_done)
+    except Exception as exc:
+        log.exception("Error handling /%s command", kind)
+        _reply(bot, accid, reply_chat_id, f"❌ Error: {exc}")
+        return
+    _reply(bot, accid, reply_chat_id, f"⏳ Joining {kind} chat…")
+
+
 def _on_alert(bot: Bot, accid: int, event) -> None:
     msg = event.msg
     # Check sender roster and configured admin-chat origin
@@ -594,9 +633,7 @@ def _on_alert(bot: Bot, accid: int, event) -> None:
             _reply(bot, accid, msg.chat_id, f"Alert chat invite:\n{qr_code}")
         else:
             # Join alert chat from invite
-            chat_id = _bot._securejoin(bot.rpc, accid, invite)
-            _bot._add_alert_chat(bot.rpc, accid, chat_id)
-            _reply(bot, accid, msg.chat_id, f"✓ Joined alert chat (chat_id={chat_id})")
+            _start_chat_join(bot, accid, msg.chat_id, "alert", invite, _bot._add_alert_chat)
     except Exception as e:
         log.exception("Error handling /alert command")
         _reply(bot, accid, msg.chat_id, f"❌ Error: {e}")
@@ -622,9 +659,7 @@ def _on_admin(bot: Bot, accid: int, event) -> None:
             _reply(bot, accid, msg.chat_id, f"Admin chat invite:\n{qr_code}")
         else:
             # Join admin chat from invite
-            chat_id = _bot._securejoin(bot.rpc, accid, invite)
-            _bot._add_admin_chat(bot.rpc, accid, chat_id)
-            _reply(bot, accid, msg.chat_id, f"✓ Joined admin chat (chat_id={chat_id})")
+            _start_chat_join(bot, accid, msg.chat_id, "admin", invite, _bot._add_admin_chat)
     except Exception as e:
         log.exception("Error handling /admin command")
         _reply(bot, accid, msg.chat_id, f"❌ Error: {e}")
@@ -710,9 +745,7 @@ def _on_heartbeat(bot: Bot, accid: int, event) -> None:
             _reply(bot, accid, msg.chat_id, f"Heartbeat chat invite:\n{qr_code}")
         else:
             # Join heartbeat chat from invite
-            chat_id = _bot._securejoin(bot.rpc, accid, invite)
-            _bot._add_heartbeat_chat(bot.rpc, accid, chat_id)
-            _reply(bot, accid, msg.chat_id, f"✓ Joined heartbeat chat (chat_id={chat_id})")
+            _start_chat_join(bot, accid, msg.chat_id, "heartbeat", invite, _bot._add_heartbeat_chat)
     except Exception as e:
         log.exception("Error handling /heartbeat command")
         _reply(bot, accid, msg.chat_id, f"❌ Error: {e}")
@@ -821,6 +854,10 @@ def run_bot(
         (_on_chats, events.NewMessage(command="/chats")),
         (_on_leave, events.NewMessage(command="/leave")),
         (_on_admin_roster_change, events.RawEvent(types=[EventType.CHAT_MODIFIED, EventType.CONTACTS_CHANGED])),
+        (
+            _bot._on_securejoin_progress,
+            events.RawEvent(types=[EventType.SECUREJOIN_JOINER_PROGRESS]),
+        ),
         (hb_state.make_handler(), events.NewMessage(is_bot=None)),
     ]
     bot = Bot(rpc, hooks, logger=log)

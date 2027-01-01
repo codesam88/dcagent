@@ -3,6 +3,7 @@
 import io
 import os
 import pwd
+import queue
 import re
 import socket
 import struct
@@ -13,7 +14,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from deltachat2 import ChatType, JsonRpcError, SpecialContactId
+from deltachat2 import ChatType, EventType, JsonRpcError, SpecialContactId
 
 from dcagent.agent import (
     AlertState,
@@ -1416,6 +1417,182 @@ def test_reply_graceful():
     # must not raise
     _reply(bot, 1, 2, "hi")
     bot.rpc.send_msg.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# Async SecureJoin
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def securejoin_module():
+    from dcagent import bot
+
+    bot._drain_securejoin_progress()
+    if bot._SECUREJOIN_BUSY.locked():
+        bot._SECUREJOIN_BUSY.release()
+    yield bot
+    bot._drain_securejoin_progress()
+    if bot._SECUREJOIN_BUSY.locked():
+        bot._SECUREJOIN_BUSY.release()
+
+
+def _feed_securejoin_progress(module, progress):
+    module._on_securejoin_progress(
+        None,
+        1,
+        SimpleNamespace(kind=EventType.SECUREJOIN_JOINER_PROGRESS, progress=progress),
+    )
+
+
+def _wait_lock_released(lock, timeout=2.0):
+    deadline = time.monotonic() + timeout
+    while not lock.acquire(blocking=False):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.005)
+    lock.release()
+    return True
+
+
+def test_securejoin_async_success(securejoin_module, monkeypatch):
+    monkeypatch.setattr(securejoin_module, "_JOIN_TIMEOUT", 2.0)
+    rpc = MagicMock()
+    rpc.secure_join.return_value = 12
+    done = threading.Event()
+    result = {}
+
+    def on_done(chat_id, error):
+        result["chat_id"] = chat_id
+        result["error"] = error
+        done.set()
+
+    chat_id = securejoin_module._securejoin_async(rpc, 42, "https://i.delta.chat/#ABC", on_done)
+    assert chat_id == 12
+    rpc.start_io.assert_called_once_with(42)
+    rpc.secure_join.assert_called_once_with(42, "https://i.delta.chat/#ABC")
+
+    _feed_securejoin_progress(securejoin_module, 1000)
+    assert done.wait(2.0)
+    assert result == {"chat_id": 12, "error": None}
+
+
+def test_securejoin_async_failure(securejoin_module, monkeypatch):
+    monkeypatch.setattr(securejoin_module, "_JOIN_TIMEOUT", 2.0)
+    rpc = MagicMock()
+    rpc.secure_join.return_value = 12
+    done = threading.Event()
+    result = {}
+
+    def on_done(chat_id, error):
+        result["chat_id"] = chat_id
+        result["error"] = error
+        done.set()
+
+    securejoin_module._securejoin_async(rpc, 42, "https://i.delta.chat/#ABC", on_done)
+    _feed_securejoin_progress(securejoin_module, 0)
+    assert done.wait(2.0)
+    assert result["chat_id"] is None
+    assert isinstance(result["error"], AgentError)
+    assert "failed" in str(result["error"]).lower()
+
+
+def test_securejoin_async_timeout(securejoin_module, monkeypatch):
+    monkeypatch.setattr(securejoin_module, "_JOIN_TIMEOUT", 0.05)
+    rpc = MagicMock()
+    rpc.secure_join.return_value = 12
+    done = threading.Event()
+    result = {}
+
+    def on_done(chat_id, error):
+        result["chat_id"] = chat_id
+        result["error"] = error
+        done.set()
+
+    securejoin_module._securejoin_async(rpc, 42, "https://i.delta.chat/#ABC", on_done)
+    assert done.wait(2.0)
+    assert result["chat_id"] is None
+    assert isinstance(result["error"], AgentError)
+    assert "timed out" in str(result["error"]).lower()
+
+
+def test_securejoin_async_rejects_concurrent(securejoin_module):
+    assert securejoin_module._SECUREJOIN_BUSY.acquire(blocking=False)
+    rpc = MagicMock()
+    with pytest.raises(AgentError, match="already in progress"):
+        securejoin_module._securejoin_async(rpc, 42, "https://i.delta.chat/#ABC", lambda c, e: None)
+    rpc.start_io.assert_not_called()
+    rpc.secure_join.assert_not_called()
+
+
+def test_on_securejoin_progress_forwards_progress(securejoin_module):
+    securejoin_module._on_securejoin_progress(None, 1, SimpleNamespace(kind=EventType.INFO, progress=500))
+    with pytest.raises(queue.Empty):
+        securejoin_module._SECUREJOIN_PROGRESS.get_nowait()
+    _feed_securejoin_progress(securejoin_module, 1000)
+    assert securejoin_module._SECUREJOIN_PROGRESS.get_nowait() == 1000
+
+
+@pytest.mark.parametrize("progress", [1000, 0, None], ids=["success", "failure", "timeout"])
+def test_securejoin_async_releases_lock(securejoin_module, monkeypatch, progress):
+    if progress is None:
+        monkeypatch.setattr(securejoin_module, "_JOIN_TIMEOUT", 0.05)
+    else:
+        monkeypatch.setattr(securejoin_module, "_JOIN_TIMEOUT", 2.0)
+    rpc = MagicMock()
+    rpc.secure_join.return_value = 12
+    done = threading.Event()
+    securejoin_module._securejoin_async(rpc, 42, "https://i.delta.chat/#ABC", lambda chat_id, error: done.set())
+    if progress is not None:
+        _feed_securejoin_progress(securejoin_module, progress)
+    assert done.wait(2.0)
+    assert _wait_lock_released(securejoin_module._SECUREJOIN_BUSY)
+
+
+@pytest.mark.parametrize(
+    "handler_name,command,kind,add_name",
+    [
+        ("_on_alert", "/alert", "alert", "_add_alert_chat"),
+        ("_on_admin", "/admin", "admin", "_add_admin_chat"),
+        ("_on_heartbeat", "/heartbeat", "heartbeat", "_add_heartbeat_chat"),
+    ],
+)
+def test_join_command_uses_async_securejoin(securejoin_module, monkeypatch, handler_name, command, kind, add_name):
+    import dcagent.agent as agent
+
+    monkeypatch.setattr("dcagent.bot._is_authorized_admin", lambda rpc, accid, chat_id, from_id: True)
+    captured = {}
+
+    def fake_async(rpc, accid, invite, on_done):
+        captured["invite"] = invite
+        captured["on_done"] = on_done
+        return 12
+
+    monkeypatch.setattr(securejoin_module, "_securejoin_async", fake_async)
+    monkeypatch.setattr(securejoin_module, "_ensure_group_chat", lambda rpc, accid, chat_id: None)
+    added = []
+    monkeypatch.setattr(securejoin_module, add_name, lambda rpc, accid, chat_id: added.append(chat_id))
+    bot = MagicMock()
+    event = MagicMock()
+    event.msg.chat_id = 5
+    event.msg.from_id = 10
+    event.msg.text = f"{command} https://i.delta.chat/#ABC"
+
+    getattr(agent, handler_name)(bot, accid=1, event=event)
+
+    assert captured["invite"] == "https://i.delta.chat/#ABC"
+    bot.rpc.get_next_event.assert_not_called()
+    replies = [c.args[2].text for c in bot.rpc.send_msg.call_args_list]
+    assert replies == [f"⏳ Joining {kind} chat…"]
+
+    captured["on_done"](12, None)
+    assert added == [12]
+    replies = [c.args[2].text for c in bot.rpc.send_msg.call_args_list]
+    assert replies[-1] == f"✓ Joined {kind} chat (chat_id=12)"
+
+    captured["on_done"](None, AgentError("boom"))
+    replies = [c.args[2].text for c in bot.rpc.send_msg.call_args_list]
+    assert replies[-1] == "❌ Error: boom"
 
 
 # ---------------------------------------------------------------------------
