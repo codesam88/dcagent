@@ -7,6 +7,7 @@ import re
 import socket
 import struct
 import sys
+import threading
 import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -383,6 +384,31 @@ def test_get_alert_chats_multiple():
     rpc = MagicMock()
     rpc.get_config.return_value = "5,7,9"
     assert _get_alert_chats(rpc, accid=1) == [5, 7, 9]
+
+
+def test_get_alert_chats_skips_invalid_token(caplog):
+    rpc = MagicMock()
+    rpc.get_config.return_value = "5,abc,7"
+    with caplog.at_level("WARNING"):
+        chats = _get_alert_chats(rpc, accid=1)
+    assert chats == [5, 7]
+    assert "abc" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("", []),
+        ("abc", []),
+        ("5,,7", [5, 7]),
+        ("5, 6 ,x", [5, 6]),
+        ("-3", [-3]),
+    ],
+)
+def test_get_alert_chats_malformed_values(raw, expected):
+    rpc = MagicMock()
+    rpc.get_config.return_value = raw
+    assert _get_alert_chats(rpc, accid=1) == expected
 
 
 def test_add_alert_chat_new():
@@ -1381,6 +1407,14 @@ def test_reply_graceful():
 # ---------------------------------------------------------------------------
 
 
+def test_parse_admin_contacts_skips_malformed_and_specials():
+    from dcagent import bot
+
+    raw = f"10, abc, {SpecialContactId.LAST_SPECIAL}, 11"
+    assert bot._parse_admin_contacts(raw) == {10, 11}
+    assert bot._parse_admin_contacts(None) == set()
+
+
 def test_refresh_admin_roster_enrollment(monkeypatch):
     from dcagent import bot
 
@@ -1626,3 +1660,86 @@ def test_admin_roster_change_clears_cache(monkeypatch):
     bot._ADMIN_ROSTER_CACHE[42] = (time.monotonic(), frozenset({10}))
     _on_admin_roster_change(MagicMock(), 42, MagicMock())
     assert 42 not in bot._ADMIN_ROSTER_CACHE
+
+
+# ---------------------------------------------------------------------------
+# Account lock
+# ---------------------------------------------------------------------------
+
+
+def _unused_pid() -> int:
+    for pid in range(4_000_000, 4_000_100):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return pid
+        except PermissionError:
+            continue
+    raise AssertionError("no unused PID found")
+
+
+def test_acquire_lock_concurrent(tmp_path):
+    from dcagent import bot
+
+    lock_file = bot._get_dcagent_lock_file(str(tmp_path))
+    os.makedirs(os.path.dirname(lock_file), exist_ok=True)
+    barrier = threading.Barrier(2)
+    results: list[str | None] = []
+    errors: list[BaseException] = []
+
+    def worker() -> None:
+        try:
+            barrier.wait()
+            results.append(bot._acquire_dcagent_lock(str(tmp_path)))
+        except BaseException as exc:  # pragma: no cover
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert errors == []
+    assert results.count(None) == 1
+    assert results.count(lock_file) == 1
+
+
+def test_acquire_lock_recovers_stale(tmp_path):
+    from dcagent import bot
+
+    lock_file = bot._get_dcagent_lock_file(str(tmp_path))
+    os.makedirs(os.path.dirname(lock_file), exist_ok=True)
+    with open(lock_file, "w") as f:
+        f.write(str(_unused_pid()))
+
+    assert bot._acquire_dcagent_lock(str(tmp_path)) is None
+    with open(lock_file) as f:
+        assert int(f.read().strip()) == os.getpid()
+
+
+def test_acquire_lock_live_holder(tmp_path):
+    from dcagent import bot
+
+    lock_file = bot._get_dcagent_lock_file(str(tmp_path))
+    os.makedirs(os.path.dirname(lock_file), exist_ok=True)
+    original = f" {os.getpid()} \n"
+    with open(lock_file, "w") as f:
+        f.write(original)
+
+    assert bot._acquire_dcagent_lock(str(tmp_path)) == lock_file
+    with open(lock_file) as f:
+        assert f.read() == original
+
+
+def test_acquire_lock_recovers_corrupt(tmp_path):
+    from dcagent import bot
+
+    lock_file = bot._get_dcagent_lock_file(str(tmp_path))
+    os.makedirs(os.path.dirname(lock_file), exist_ok=True)
+    with open(lock_file, "w") as f:
+        f.write("not-a-pid")
+
+    assert bot._acquire_dcagent_lock(str(tmp_path)) is None
+    with open(lock_file) as f:
+        assert int(f.read().strip()) == os.getpid()
