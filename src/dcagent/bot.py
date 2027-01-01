@@ -20,7 +20,7 @@ Subcommands:
 Socket input format:
     <command> [args...]
 
-    alert <category> [message]   update alert state; only sends if state changed or category=""
+    alert <category> [message]   update alert state; only sends if state changed
     status <key> <msg>           update status element key to msg
     dcmsg <message>              send message to admin chats (testmode only)
 """

@@ -168,20 +168,6 @@ def test_parser_log_file_default():
 # ---------------------------------------------------------------------------
 
 
-def test_alert_state_immediate_category():
-    """Category "" always sends, bypasses deduplication."""
-    alerts = AlertState()
-    text, reason, new_message = alerts.evaluate("", "urgent alert", 0.0, 1.0)
-    assert text == "urgent alert"
-    assert reason is None
-    assert new_message is None
-    alerts.commit("", None, 1.0, sent=True)
-
-    # Second call with same message should still send
-    text, reason, _ = alerts.evaluate("", "urgent alert", 0.0, 2.0)
-    assert text == "urgent alert"
-
-
 def test_alert_state_first_alert():
     """First non-empty message should be sent."""
     alerts = AlertState()
@@ -594,6 +580,36 @@ def test_socket_dispatch_alert_no_chats():
     assert result == "error: no alert chats configured"
     assert alerts.messages == {}
     rpc.send_msg.assert_not_called()
+
+
+def test_socket_dispatch_alert_send_failure_not_marked_sent():
+    """A failed send is remembered but not marked sent, so a retry resends."""
+    rpc = MagicMock()
+    rpc.get_config.return_value = "42"
+    rpc.send_msg.side_effect = RuntimeError("boom")
+    alerts, status_state = _dispatch_state()
+    result = _dispatch("alert disk 95% full", rpc, alerts=alerts, status_state=status_state)
+    assert result == "error: failed to send alert to any chat"
+    assert "disk" not in alerts.sent_at
+    assert alerts.messages == {"disk": "95% full"}
+
+    rpc.send_msg.side_effect = None
+    rpc.send_msg.reset_mock()
+    retry = _dispatch("alert disk 95% full", rpc, alerts=alerts, status_state=status_state)
+    assert retry == "ok: alert sent"
+    rpc.send_msg.assert_called_once()
+
+
+def test_socket_dispatch_alert_partial_send_failure():
+    """Success to one of two chats records the send and returns ok."""
+    rpc = MagicMock()
+    rpc.get_config.return_value = "42,43"
+    rpc.send_msg.side_effect = [None, RuntimeError("boom")]
+    alerts, status_state = _dispatch_state()
+    result = _dispatch("alert disk 95% full", rpc, alerts=alerts, status_state=status_state)
+    assert result == "ok: alert sent"
+    assert "disk" in alerts.sent_at
+    assert rpc.send_msg.call_count == 2
 
 
 def test_socket_dispatch_status_success(monkeypatch):

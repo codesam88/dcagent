@@ -135,14 +135,8 @@ class AlertState:
 
         Returns (text, reason, new_message): `text` is None when suppressed and
         `reason` explains why; `new_message` is the message to remember for the
-        category (None for the stateless "" bypass).
+        category.
         """
-        if category == "":
-            # Legacy bypass: always send verbatim, no per-category state.
-            if not self._within_limits(now):
-                return None, "global rate limit", None
-            return message, None, None
-
         previous = self.messages.get(category, "")
         if message == "" and previous != "":
             text = f"{category}: recovered (was: {previous})"
@@ -165,11 +159,6 @@ class AlertState:
 
     def commit(self, category, message, now, sent):
         """Remember a message; when sent, record the send time and history."""
-        if category == "":
-            if sent:
-                self._prune_history(now)
-                self.history.append(now)
-            return
         self.messages[category] = message
         if sent:
             self.sent_at[category] = now
@@ -321,12 +310,19 @@ def _socket_do_alert(args: str, accid: int, rpc: Rpc, alerts: AlertState) -> str
     if not chat_ids:
         return "error: no alert chats configured"
 
-    alerts.commit(category, new_message, now, sent=True)
+    sent_any = False
     for chat_id in chat_ids:
         log.debug("Socket alert to channel %d: %r", chat_id, message_to_send[:80])
-        rpc.send_msg(accid, chat_id, MsgData(text=message_to_send))
+        try:
+            rpc.send_msg(accid, chat_id, MsgData(text=message_to_send))
+            sent_any = True
+        except Exception as exc:
+            log.warning("Failed to send socket alert to chat %d: %s", chat_id, exc)
 
-    return "ok: alert sent"
+    alerts.commit(category, new_message, now, sent=sent_any)
+    if sent_any:
+        return "ok: alert sent"
+    return "error: failed to send alert to any chat"
 
 
 def _socket_do_status(args: str, accid: int, rpc: Rpc, status_map: dict, status_state: StatusState) -> str:

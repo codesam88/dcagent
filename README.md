@@ -265,8 +265,6 @@ Testmode must stay off in production; never pass `--testmode` to the systemd ser
   historical behaviour.
 - Changed messages are always sent immediately, even while a repeat throttle is
   active.
-- An empty category ("") is always sent immediately, without per-category
-  deduplication (still subject to the global caps).
 - Transitioning from non-empty to empty message is called 'recovery' and causes
   the agent to send a special message: `<category>: recovered (was: <previous message>)`.
   Recovery is never delayed by the repeat throttle.
