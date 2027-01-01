@@ -40,6 +40,7 @@ from dcagent.bot import (
     _get_account,
     _get_admin_chats,
     _get_alert_chats,
+    _get_alert_targets,
     _get_or_create_admin_chat,
     _get_or_create_alert_chat,
     _print_invite_link,
@@ -482,6 +483,31 @@ def test_get_or_create_admin_chat_creates_new():
 
 
 # ---------------------------------------------------------------------------
+# _get_alert_targets
+# ---------------------------------------------------------------------------
+
+
+def test_get_alert_targets_prefers_alert_chats():
+    rpc = MagicMock()
+    config = {"ui.admin_chats": "3,4", "ui.alert_chats": "42,43"}
+    rpc.get_config.side_effect = lambda accid, key: config.get(key, "")
+    assert _get_alert_targets(rpc, accid=1) == [42, 43]
+
+
+def test_get_alert_targets_falls_back_to_first_admin_chat():
+    rpc = MagicMock()
+    config = {"ui.admin_chats": "3,4", "ui.alert_chats": ""}
+    rpc.get_config.side_effect = lambda accid, key: config.get(key, "")
+    assert _get_alert_targets(rpc, accid=1) == [3]
+
+
+def test_get_alert_targets_empty_without_chats():
+    rpc = MagicMock()
+    rpc.get_config.return_value = ""
+    assert _get_alert_targets(rpc, accid=1) == []
+
+
+# ---------------------------------------------------------------------------
 # AgentError / _ensure_configured
 # ---------------------------------------------------------------------------
 
@@ -492,18 +518,22 @@ def test_ensure_configured_ok():
     _ensure_configured(rpc, accid=1)  # should not raise
 
 
-def test_ensure_configured_raises():
+def test_ensure_configured_raises(caplog):
     rpc = MagicMock()
     rpc.is_configured.return_value = False
-    with pytest.raises(AgentError, match="not configured"):
-        _ensure_configured(rpc, accid=1)
+    with caplog.at_level("WARNING"):
+        with pytest.raises(AgentError, match="not configured"):
+            _ensure_configured(rpc, accid=1)
+    assert "Delta Chat account not configured" in caplog.text
 
 
-def test_get_account_no_accounts_raises():
+def test_get_account_no_accounts_raises(caplog):
     rpc = MagicMock()
     rpc.get_all_account_ids.return_value = []
-    with pytest.raises(AgentError, match="No accounts"):
-        _get_account(rpc)
+    with caplog.at_level("WARNING"):
+        with pytest.raises(AgentError, match="No accounts"):
+            _get_account(rpc)
+    assert "no Delta Chat account registered" in caplog.text
 
 
 # ---------------------------------------------------------------------------
@@ -575,14 +605,27 @@ def test_socket_dispatch_alert_no_category():
 
 
 def test_socket_dispatch_alert_no_chats():
-    """Socket alert without configured alert chats should return error."""
+    """Socket alert without configured admin or alert chats should return error."""
     rpc = MagicMock()
     rpc.get_config.return_value = None
     alerts, status_state = _dispatch_state()
     result = _dispatch("alert disk 95% full", rpc, alerts=alerts, status_state=status_state)
-    assert result == "error: no alert chats configured"
+    assert result == "error: no admin or alert chats configured"
     assert alerts.messages == {}
     rpc.send_msg.assert_not_called()
+
+
+def test_socket_dispatch_alert_falls_back_to_first_admin_chat():
+    """Without alert chats, socket alerts go to the first admin chat."""
+    rpc = MagicMock()
+    config = {"ui.admin_chats": "5,7", "ui.alert_chats": ""}
+    rpc.get_config.side_effect = lambda accid, key: config.get(key, "")
+    alerts, status_state = _dispatch_state()
+    result = _dispatch("alert disk 95% full", rpc, alerts=alerts, status_state=status_state)
+    assert result == "ok: alert sent"
+    assert rpc.send_msg.call_count == 1
+    assert rpc.send_msg.call_args.args[1] == 5
+    assert "disk" in alerts.sent_at
 
 
 def test_socket_dispatch_alert_send_failure_not_marked_sent():
@@ -899,6 +942,73 @@ def test_do_serve_sets_custom_download_limit(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# run_bot startup
+# ---------------------------------------------------------------------------
+
+
+class _StopRunBot(BaseException):
+    pass
+
+
+def _invoke_run_bot(monkeypatch, *, admin="", alert="", heartbeat=""):
+    """Run agent.run_bot with mocked rpc/config; stop at Bot.run_forever."""
+    import dcagent.agent as agent
+    import dcagent.bot as bot_module
+
+    config = {
+        "ui.admin_chats": admin,
+        "ui.alert_chats": alert,
+        "ui.heartbeat_chats": heartbeat,
+        "displayname": "TestBot",
+    }
+    rpc = MagicMock()
+    rpc.get_config.side_effect = lambda accid, key: config.get(key, "")
+    rpc.list_transports.return_value = [{"addr": "bot@example.com"}]
+
+    hb_state = MagicMock()
+    monkeypatch.setattr(agent._heartbeat, "HeartbeatState", MagicMock(return_value=hb_state))
+    monkeypatch.setattr(bot_module, "_refresh_admin_roster", lambda rpc, accid, force=False: set())
+
+    def _stop_run_forever(self, accid):
+        raise _StopRunBot()
+
+    monkeypatch.setattr(agent.Bot, "run_forever", _stop_run_forever)
+
+    try:
+        agent.run_bot(rpc, 1, listen_socket="", heartbeat_interval=30, testmode=False)
+    except _StopRunBot:
+        pass
+    return rpc, hb_state
+
+
+def test_run_bot_requires_admin_or_alert_chat(monkeypatch):
+    with pytest.raises(AgentError, match="no admin or alert chat"):
+        _invoke_run_bot(monkeypatch, admin="", alert="")
+
+
+def test_run_bot_alert_only_warns_about_missing_admin_chat(monkeypatch, caplog):
+    with caplog.at_level("WARNING", logger="dcagent.agent"):
+        rpc, _ = _invoke_run_bot(monkeypatch, admin="", alert="42")
+    assert "no admin chat registered" in caplog.text
+    rpc.send_msg.assert_called_once()
+    assert rpc.send_msg.call_args.args[1] == 42
+
+
+def test_run_bot_starts_heartbeat_when_chat_configured(monkeypatch, caplog):
+    with caplog.at_level("INFO", logger="dcagent.agent"):
+        _, hb_state = _invoke_run_bot(monkeypatch, admin="7", alert="42", heartbeat="9")
+    hb_state.start.assert_called_once()
+    assert "Heartbeat interval: 30s" in caplog.text
+
+
+def test_run_bot_skips_heartbeat_without_heartbeat_chat(monkeypatch, caplog):
+    with caplog.at_level("INFO", logger="dcagent.agent"):
+        _, hb_state = _invoke_run_bot(monkeypatch, admin="7", alert="42")
+    hb_state.start.assert_not_called()
+    assert "Heartbeat disabled" in caplog.text
+
+
+# ---------------------------------------------------------------------------
 # Socket hardening
 # ---------------------------------------------------------------------------
 
@@ -1200,6 +1310,20 @@ def test_heartbeat_next_seq_wraps():
     state.seq = 999
     assert state._next_seq() == 0
     assert state._next_seq() == 1
+
+
+def test_forward_alert_falls_back_to_first_admin_chat():
+    from dcagent.heartbeat import HeartbeatState
+
+    rpc = MagicMock()
+    config = {"ui.admin_chats": "5,6", "ui.alert_chats": ""}
+    rpc.get_config.side_effect = lambda accid, key: config.get(key, "")
+    state = HeartbeatState()
+
+    state._forward_alert("⚠️ Node offline: node@example.com", 1, rpc)
+
+    assert rpc.send_msg.call_count == 1
+    assert rpc.send_msg.call_args.args[1] == 5
 
 
 # ---------------------------------------------------------------------------

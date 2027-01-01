@@ -197,12 +197,14 @@ def _acquire_dcagent_lock(account_db: str) -> Optional[str]:
 def _get_account(rpc: Rpc) -> int:
     accounts = rpc.get_all_account_ids()
     if not accounts:
+        log.warning("no Delta Chat account registered; use `dcagent init ADDR` to register one")
         raise AgentError("No accounts configured. Run 'init' first.")
     return accounts[0]
 
 
 def _ensure_configured(rpc: Rpc, accid: int) -> None:
     if not rpc.is_configured(accid):
+        log.warning("Delta Chat account not configured; use `dcagent init ADDR`")
         raise AgentError("Account not configured. Run 'init' first.")
 
 
@@ -275,6 +277,14 @@ def _add_admin_chat(rpc: Rpc, accid: int, chat_id: int) -> None:
 
 def _get_alert_chats(rpc: Rpc, accid: int) -> list[int]:
     return _get_cached_chats(rpc, accid, "ui.alert_chats")
+
+
+def _get_alert_targets(rpc: Rpc, accid: int) -> list[int]:
+    """Return chats that receive alerts: configured alert chats, else the first admin chat."""
+    alert_chats = _get_alert_chats(rpc, accid)
+    if alert_chats:
+        return alert_chats
+    return _get_admin_chats(rpc, accid)[:1]
 
 
 def _add_alert_chat(rpc: Rpc, accid: int, chat_id: int) -> None:

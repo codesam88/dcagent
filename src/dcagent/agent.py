@@ -23,7 +23,7 @@ from deltachat2 import Bot, EventType, MsgData, Rpc, SpecialContactId, events
 
 import dcagent.bot as _bot
 import dcagent.heartbeat as _heartbeat
-from dcagent.bot import APP_NAME, get_addrs
+from dcagent.bot import APP_NAME, AgentError, get_addrs
 
 log = logging.getLogger(__name__)
 
@@ -324,9 +324,9 @@ def _socket_do_alert(args: str, accid: int, rpc: Rpc, alerts: AlertState) -> str
         log.debug("Alert suppressed (%s): category=%r, message=%r", reason, category, message)
         return f"ok: alert suppressed ({reason})"
 
-    chat_ids = _bot._get_alert_chats(rpc, accid)
+    chat_ids = _bot._get_alert_targets(rpc, accid)
     if not chat_ids:
-        return "error: no alert chats configured"
+        return "error: no admin or alert chats configured"
 
     sent_any = False
     for chat_id in chat_ids:
@@ -832,11 +832,15 @@ def _report_config(
     addrs: list,
     listen_socket: str,
     heartbeat_interval: int,
+    heartbeat_enabled: bool,
     testmode: bool,
 ) -> None:
     """Log active configuration at INFO level on startup."""
     log.info("Listening at: %s", ", ".join(addrs))
-    log.info("Heartbeat interval: %ds", heartbeat_interval)
+    if heartbeat_enabled:
+        log.info("Heartbeat interval: %ds", heartbeat_interval)
+    else:
+        log.info("Heartbeat disabled: no heartbeat chat configured")
     log.info("Socket listener: %s", listen_socket if listen_socket else "disabled")
     if testmode:
         log.warning("Test mode enabled (dcmsg socket command active)")
@@ -855,7 +859,16 @@ def run_bot(
 
     addrs = get_addrs(rpc, accid)
     our_addr = addrs[0] if addrs else ""
-    _report_config(addrs, listen_socket, heartbeat_interval, testmode)
+
+    admin_chats = _bot._get_admin_chats(rpc, accid)
+    alert_chats = _bot._get_alert_chats(rpc, accid)
+    heartbeat_chats = _bot._get_heartbeat_chats(rpc, accid)
+    if not admin_chats:
+        log.warning("no admin chat registered; use `dcagent admin` to join an admin chat")
+    if not admin_chats and not alert_chats:
+        raise AgentError("no admin or alert chat registered; use `dcagent admin` or `dcagent alert` to join a chat")
+
+    _report_config(addrs, listen_socket, heartbeat_interval, bool(heartbeat_chats), testmode)
 
     try:
         _bot._refresh_admin_roster(rpc, accid, force=True)
@@ -896,10 +909,11 @@ def run_bot(
         ).start()
 
     bot_name = rpc.get_config(accid, "displayname") or APP_NAME
-    hb_state.start(rpc, accid, f"{our_addr}({bot_name})")
+    if heartbeat_chats:
+        hb_state.start(rpc, accid, f"{our_addr}({bot_name})")
 
-    # Send startup message to alert chats
-    chat_ids = _bot._get_alert_chats(rpc, accid)
+    # Send startup message to alert chats (or the first admin chat as fallback)
+    chat_ids = _bot._get_alert_targets(rpc, accid)
     if chat_ids:
         startup_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         startup_msg = f"{bot_name} started at {startup_time}"

@@ -72,9 +72,9 @@ class HeartbeatState:
         return our_addr == min(alive)
 
     def _forward_alert(self, text: str, accid: int, rpc: Rpc) -> None:
-        chat_ids = _bot._get_alert_chats(rpc, accid)
+        chat_ids = _bot._get_alert_targets(rpc, accid)
         if not chat_ids:
-            log.warning("Heartbeat alert but no alert chats configured: %s", text)
+            log.warning("Heartbeat alert but no admin or alert chats configured: %s", text)
             return
         for chat_id in chat_ids:
             log.debug("Heartbeat alert to chat %d: %r", chat_id, text[:80])

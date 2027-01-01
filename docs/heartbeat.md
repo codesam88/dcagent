@@ -12,6 +12,9 @@ Each participating node joins the same heartbeat group via the `/heartbeat` chat
 (admin only). On the first node, send `/heartbeat` to create the group and get an invite.
 On every other node, send `/heartbeat INVITE` to join using the invite link.
 
+The heartbeat sender thread runs only when a heartbeat chat is configured. Without
+one, the agent starts with heartbeat disabled and sends no heartbeats.
+
 ## Message format
 
 ```

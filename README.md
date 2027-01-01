@@ -63,7 +63,7 @@ requires a separately installed netcat).
 
 | Command | Syntax | Description |
 |---|---|---|
-| `alert` | `alert [--dedup=DURATION] <category> [message]` | Send message to all alert chats. See handling of alert messages for details. |
+| `alert` | `alert [--dedup=DURATION] <category> [message]` | Send message to all alert chats (or the first admin chat when no alert chat is configured). See handling of alert messages for details. |
 | `status` | `status <key> <value>` | Set bot status. See handling of bot status field for details. |
 | `dcmsg` | `dcmsg <message>` | Send a raw message to all admin chats (only available in `--testmode`). |
 
@@ -133,11 +133,16 @@ Optionally set an avatar:
 uv run dcagent config selfavatar ./avatar.png
 ```
 
-### 4. Setup Admin Channel (optional)
+### 4. Setup Admin Channel
 
 The `/admin` chat command manages admin group chats. Admins can use this command
 to generate invite links to the bot's admin group chat. The group is named after
 the bot (e.g. `My Agent admins`). Send `/admin` in a chat to get an invite link.
+
+At least one admin or alert chat must be configured before `serve` starts: if
+neither exists, `serve` logs a warning and exits with an error. An admin chat is
+optional only when an alert chat exists; without an admin chat, chat commands
+are unavailable.
 
 Alternatively, set up the admin channel via CLI:
 
@@ -191,7 +196,8 @@ Alert chats receive all notifications from monitoring scripts. Admins can use th
 typically named after the bot (e.g. `My Agent alerts`). Targets must be private
 groups the bot can post in (see section 4); join one with `uv run dcagent alert
 <invite>` or `/alert <invite>`. A shared group is recommended when several bots
-send alerts.
+send alerts. If no alert chat is configured, alerts go to the first admin chat
+instead.
 
 ### 7. Set up heartbeat monitoring (optional)
 
@@ -200,8 +206,12 @@ group. Use the `/heartbeat` chat command (admin only) to create or join a
 heartbeat chat. Targets must be private groups the bot can post in (see section 4);
 join one with `uv run dcagent heartbeat <invite>` or `/heartbeat <invite>`.
 Once connected, agents periodically broadcast heartbeats. If a
-node stops responding, the master node sends an offline alert to all alert chats.
-Recovery is also detected and alerted. See [docs/heartbeat.md](docs/heartbeat.md)
+node stops responding, the master node sends an offline alert to all alert chats
+(or the first admin chat when no alert chat is configured).
+Recovery is also detected and alerted. The heartbeat sender runs only when a
+heartbeat chat is configured; without one the agent starts with heartbeat
+disabled and sends no pings.
+See [docs/heartbeat.md](docs/heartbeat.md)
 for the full protocol spec.
 
 ### 8. Send external commands
