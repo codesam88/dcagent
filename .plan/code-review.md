@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 type: chore
 priority: high
 area: backend
@@ -202,3 +202,13 @@ Await user approval before scheduling fixes; implement one item per worker with 
 #### ROB-LEAVE-01 — REJECT
 
 - **Decision**: Hardcoding self contact id `1` is acceptable for deltachat core; not a bug. No change.
+
+## Resolution 2027-01-01
+
+Addressed on branch `fix/code-review-items` (TDD, one bounded batch per worker; commits e0b310a..22d2833). The line numbers above refer to the pre-0.2.0 HEAD.
+
+- Fixed: CORR-TESTMODE-01, CORR-LEAVE-01, MISS-HB-SPOOF-01, PRAC-TEST-03 + MISS-DOCPROTO-01, ROB-CONFIG-01, MISS-SECJOIN-01, MISS-LOCK-TOCTOU-01, PRAC-SETUP-01, CORR-ALERT-01, CORR-HB-SEQ-01, PRAC-META-01, PRAC-LINT-01, MISS-IMPORT-SIG-01, PRAC-DOC-01 (residual gating contradiction corrected), self-contact constant.
+- Obsolete after the pipe→socket transport change: SEC-PIPE-01, SEC-PIPE-02, ROB-PIPE-01 as written. Socket setup retry with backoff added in its place.
+- Invalid: MISS-SELFREENTRY-01 — `events.NewMessage` defaults `is_outgoing=False`, so own messages are not dispatched.
+- New finding during review: `_socket_do_alert` committed `sent=True` before sending, so a failed send was recorded as sent and then suppressed by the repeat throttle. Fixed by sending first and committing only on success, with per-chat error handling.
+- Residual limitations (documented in code/tests): a running socket whose path is deleted is not recreated; SecureJoin progress correlation is serialized because `SECUREJOIN_JOINER_PROGRESS` carries no `chat_id`.
