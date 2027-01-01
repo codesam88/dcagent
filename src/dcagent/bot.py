@@ -87,9 +87,8 @@ def _sigterm_handler(signum: int, frame) -> None:
 
 # Release account lock on exit paths
 # - SIGINT (KeyboardInterrupt) and normal exit invoke atexit
-# - SIGTERM needs an explicit handler to invoke same atexit cleanup
+# - SIGTERM needs an explicit handler (installed in main) to invoke same atexit cleanup
 atexit.register(_atexit_cleanup)
-signal.signal(signal.SIGTERM, _sigterm_handler)
 
 
 def _get_version() -> str:
@@ -904,6 +903,8 @@ def _build_parser() -> ArgumentParser:
 
 
 def main(argv: Optional[list] = None) -> None:
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGTERM, _sigterm_handler)
     parser = _build_parser()
     args = parser.parse_args(argv)
 

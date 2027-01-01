@@ -6,7 +6,9 @@ import pwd
 import queue
 import re
 import socket
+import stat
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -1017,6 +1019,103 @@ def test_handle_client_processes_lines_and_quit():
 
 
 # ---------------------------------------------------------------------------
+# Socket listener setup
+# ---------------------------------------------------------------------------
+
+
+def test_create_unix_socket_replaces_stale_file(tmp_path):
+    import dcagent.agent as agent
+
+    path = tmp_path / "dcagent.sock"
+    path.write_text("stale")
+    sock = agent._create_unix_socket(str(path))
+    try:
+        mode = os.stat(path).st_mode
+        assert stat.S_ISSOCK(mode)
+        assert stat.S_IMODE(mode) == 0o660
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            client.connect(str(path))
+            conn, _ = sock.accept()
+            conn.close()
+        finally:
+            client.close()
+    finally:
+        sock.close()
+        os.remove(path)
+
+
+def test_socket_listener_retries_setup_with_backoff(tmp_path, monkeypatch):
+    import dcagent.agent as agent
+
+    class _StopRetry(BaseException):
+        pass
+
+    attempts = []
+    delays = []
+
+    def _fail_create(path):
+        attempts.append(path)
+        raise OSError("bind failed")
+
+    def _fake_sleep(delay):
+        delays.append(delay)
+        if len(delays) == 2:
+            raise _StopRetry()
+
+    monkeypatch.setattr(agent, "_create_unix_socket", _fail_create)
+    monkeypatch.setattr(agent.time, "sleep", _fake_sleep)
+
+    def _run():
+        try:
+            agent._socket_listener_unix(
+                str(tmp_path / "dcagent.sock"),
+                1,
+                MagicMock(),
+                {},
+                AlertState(),
+                StatusState(),
+            )
+        except _StopRetry:
+            pass
+
+    thread = threading.Thread(target=_run, daemon=True)
+    thread.start()
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert len(attempts) == 2
+    assert delays == [1.0, 2.0]
+
+
+def test_socket_listener_runs_accept_loop_after_setup(tmp_path, monkeypatch, caplog):
+    import dcagent.agent as agent
+
+    class _StopAccept(BaseException):
+        pass
+
+    class _FakeListener:
+        def __init__(self):
+            self.closed = False
+
+        def accept(self):
+            raise _StopAccept()
+
+        def close(self):
+            self.closed = True
+
+    fake = _FakeListener()
+    monkeypatch.setattr(agent, "_create_unix_socket", lambda path: fake)
+
+    path = str(tmp_path / "dcagent.sock")
+    with caplog.at_level("INFO", logger="dcagent.agent"):
+        with pytest.raises(_StopAccept):
+            agent._socket_listener_unix(path, 1, MagicMock(), {}, AlertState(), StatusState())
+
+    assert fake.closed
+    assert "Socket listener started on %s (unix)" % path in caplog.text
+
+
+# ---------------------------------------------------------------------------
 # Heartbeat sender authentication and state bound
 # ---------------------------------------------------------------------------
 
@@ -1936,3 +2035,42 @@ def test_acquire_lock_recovers_corrupt(tmp_path):
     assert bot._acquire_dcagent_lock(str(tmp_path)) is None
     with open(lock_file) as f:
         assert int(f.read().strip()) == os.getpid()
+
+
+# ---------------------------------------------------------------------------
+# Import-time signal registration
+# ---------------------------------------------------------------------------
+
+
+def test_import_bot_off_main_thread():
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    script = (
+        "import threading\n"
+        "errors = []\n"
+        "def _run():\n"
+        "    try:\n"
+        "        import dcagent.bot\n"
+        "    except BaseException as exc:\n"
+        "        errors.append(repr(exc))\n"
+        "t = threading.Thread(target=_run)\n"
+        "t.start()\n"
+        "t.join()\n"
+        "assert not errors, errors\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_main_registers_sigterm_handler(monkeypatch):
+    import dcagent.bot as bot
+
+    registered = []
+    monkeypatch.setattr(bot.signal, "signal", lambda sig, handler: registered.append((sig, handler)))
+    with pytest.raises(SystemExit):
+        bot.main([])
+    assert registered == [(bot.signal.SIGTERM, bot._sigterm_handler)]

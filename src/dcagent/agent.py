@@ -37,6 +37,8 @@ _last_selfstatus: dict[int, str] = {}
 _MAX_CONCURRENT_CONNECTIONS = 16
 _MAX_LINE_BYTES = 4096
 _MAX_COMMANDS_PER_CONNECTION = 64
+_SOCKET_LISTENER_BACKOFF = 1.0
+_SOCKET_LISTENER_BACKOFF_MAX = 5.0
 
 
 def _env_int(name, default):
@@ -211,6 +213,22 @@ def _ensure_unix_socket(path: str) -> None:
         else:
             log.debug("Removing stale socket %s", path)
         os.remove(path)
+
+
+def _create_unix_socket(path: str) -> socket.socket:
+    """Create and start a listening Unix domain socket at path."""
+    _ensure_unix_socket(path)
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        sock.bind(path)
+        # Owner and group (the bot's primary group, i.e. dcagent in the packaged
+        # service) may read/write; others have no access.
+        os.chmod(path, 0o660)
+        sock.listen(5)
+    except OSError:
+        sock.close()
+        raise
+    return sock
 
 
 def _peer_credentials(conn: socket.socket) -> tuple[int, int, int] | None:
@@ -458,17 +476,19 @@ def _socket_listener_unix(
     status_state: StatusState,
 ) -> None:
     """Blocking loop that accepts unix socket connections and handles clients."""
-    _ensure_unix_socket(path)
-    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    sock.bind(path)
-    # Owner and group (the bot's primary group, i.e. dcagent in the packaged
-    # service) may read/write; others have no access.
-    os.chmod(path, 0o660)
-    sock.listen(5)
-    log.info("Socket listener started on %s (unix)", path)
-    semaphore = threading.Semaphore(_MAX_CONCURRENT_CONNECTIONS)
-
+    sock = None
+    backoff = _SOCKET_LISTENER_BACKOFF
     try:
+        while sock is None:
+            try:
+                sock = _create_unix_socket(path)
+            except Exception as exc:
+                log.exception("Socket listener setup failed; retrying in %.0fs: %s", backoff, exc)
+                time.sleep(backoff)
+                backoff = min(backoff * 2, _SOCKET_LISTENER_BACKOFF_MAX)
+        log.info("Socket listener started on %s (unix)", path)
+        semaphore = threading.Semaphore(_MAX_CONCURRENT_CONNECTIONS)
+
         while True:
             try:
                 conn, _ = sock.accept()
@@ -498,7 +518,8 @@ def _socket_listener_unix(
             except Exception as exc:
                 log.exception("Error accepting connection: %s", exc)
     finally:
-        sock.close()
+        if sock is not None:
+            sock.close()
         if os.path.exists(path):
             os.remove(path)
 
