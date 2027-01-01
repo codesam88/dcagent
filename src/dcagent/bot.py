@@ -445,6 +445,30 @@ def _ensure_group_chat(rpc: Rpc, accid: int, chat_id: int) -> None:
         raise AgentError(f"Chat#{chat_id} is not a writable group; use a private group instead")
 
 
+# A freshly joined group can briefly report can_send=False / self_in_group=False
+# before the core updates its membership state.
+_GROUP_CHAT_RETRY_ATTEMPTS = 10
+_GROUP_CHAT_RETRY_DELAY = 0.5
+
+
+def _ensure_group_chat_eventually(rpc: Rpc, accid: int, chat_id: int) -> None:
+    """Call _ensure_group_chat, retrying while the group is transiently not writable."""
+    for attempt in range(1, _GROUP_CHAT_RETRY_ATTEMPTS + 1):
+        try:
+            _ensure_group_chat(rpc, accid, chat_id)
+            return
+        except AgentError:
+            if attempt >= _GROUP_CHAT_RETRY_ATTEMPTS:
+                raise
+            log.debug(
+                "Chat#%d not writable yet (attempt %d/%d); retrying",
+                chat_id,
+                attempt,
+                _GROUP_CHAT_RETRY_ATTEMPTS,
+            )
+            time.sleep(_GROUP_CHAT_RETRY_DELAY)
+
+
 # SecureJoin progress forwarded from the event-loop hook to the waiter thread.
 _SECUREJOIN_PROGRESS: "queue.Queue[int]" = queue.Queue(maxsize=8)
 _SECUREJOIN_BUSY = threading.Lock()
@@ -463,7 +487,7 @@ def _securejoin(rpc: Rpc, accid: int, invite: str) -> int:
         if ev.kind == EventType.SECUREJOIN_JOINER_PROGRESS:
             log.debug("SecureJoin progress: %d%%", ev.progress // 10)
             if ev.progress == 1000:
-                _ensure_group_chat(rpc, accid, chat_id)
+                _ensure_group_chat_eventually(rpc, accid, chat_id)
                 return chat_id
             if ev.progress == 0:
                 raise AgentError("SecureJoin failed or was cancelled")

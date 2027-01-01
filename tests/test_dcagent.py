@@ -1602,6 +1602,59 @@ def test_ensure_group_chat_rpc_error():
         _ensure_group_chat(rpc, 42, 7)
 
 
+def test_ensure_group_chat_eventually_retries(monkeypatch):
+    from dcagent.bot import _ensure_group_chat_eventually
+
+    monkeypatch.setattr("dcagent.bot.time.sleep", lambda _delay: None)
+    calls = []
+
+    def fake_ensure(rpc, accid, chat_id):
+        calls.append(chat_id)
+        if len(calls) == 1:
+            raise AgentError("not a writable group")
+
+    monkeypatch.setattr("dcagent.bot._ensure_group_chat", fake_ensure)
+    _ensure_group_chat_eventually(MagicMock(), 42, 7)
+    assert calls == [7, 7]
+
+
+def test_ensure_group_chat_eventually_exhausts_attempts(monkeypatch):
+    from dcagent import bot
+
+    monkeypatch.setattr(bot.time, "sleep", lambda _delay: None)
+    calls = []
+
+    def fake_ensure(rpc, accid, chat_id):
+        calls.append(chat_id)
+        raise AgentError("not a writable group")
+
+    monkeypatch.setattr(bot, "_ensure_group_chat", fake_ensure)
+    with pytest.raises(AgentError, match="not a writable group"):
+        bot._ensure_group_chat_eventually(MagicMock(), 42, 7)
+    assert len(calls) == bot._GROUP_CHAT_RETRY_ATTEMPTS
+
+
+def test_securejoin_retries_writable_check(monkeypatch):
+    from dcagent import bot
+
+    monkeypatch.setattr(bot.time, "sleep", lambda _delay: None)
+    rpc = MagicMock()
+    rpc.secure_join.return_value = 12
+    rpc.get_next_event.return_value = SimpleNamespace(
+        event={"kind": EventType.SECUREJOIN_JOINER_PROGRESS, "progress": 1000}
+    )
+    calls = []
+
+    def fake_ensure(rpc, accid, chat_id):
+        calls.append(chat_id)
+        if len(calls) == 1:
+            raise AgentError("not a writable group")
+
+    monkeypatch.setattr(bot, "_ensure_group_chat", fake_ensure)
+    assert bot._securejoin(rpc, 42, "https://i.delta.chat/#ABC") == 12
+    assert calls == [12, 12]
+
+
 @pytest.mark.parametrize(
     "func,config_key",
     [

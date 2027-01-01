@@ -610,7 +610,7 @@ def _finish_chat_join(
         _reply(bot, accid, reply_chat_id, f"❌ Error: {error}")
         return
     try:
-        _bot._ensure_group_chat(bot.rpc, accid, chat_id)
+        _bot._ensure_group_chat_eventually(bot.rpc, accid, chat_id)
         add_chat(bot.rpc, accid, chat_id)
     except Exception as exc:
         log.exception("Error adding joined %s chat", kind)
