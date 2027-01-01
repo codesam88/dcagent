@@ -56,6 +56,11 @@ run:
 # Syntax check all scripts
 test-scripts:
 	bash -n examples/systemd/setup.sh
+	test -d examples/actions
+	test -d examples/root-actions
+	grep -q 'SCRIPTDIR/\.\./actions' examples/systemd/setup.sh
+	grep -q 'SCRIPTDIR/\.\./root-actions' examples/systemd/setup.sh
+	! grep -q 'SCRIPTDIR/\.\./examples/' examples/systemd/setup.sh
 	python3 scripts/check-alert-script examples/actions
 	grep -q '@BINDIR@' examples/systemd/dcagent.service.in
 	sed 's|@BINDIR@|/usr/local|g' examples/systemd/dcagent.service.in | grep -q 'ExecStart=/usr/local/bin/dcagent serve'
