@@ -14,12 +14,12 @@ error condition.
 Dependencies:
   distro-info    apt install distro-info
 
-Send the output to the dcagent socket via netcat:
-  distro-info | nc -U $DCAGENT_LISTEN_SOCKET
+Send the output to the dcagent socket:
+  distro-info | dcagent-send
 
 Usage:
   Run from a systemd timer or cron, e.g. daily:
-    0 6 * * * root /usr/local/lib/dcagent/examples/actions/distro-info | nc -U $DCAGENT_LISTEN_SOCKET
+    0 6 * * * root /usr/local/lib/dcagent/examples/actions/distro-info | dcagent-send
 """
 
 import os

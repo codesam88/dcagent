@@ -10,4 +10,4 @@ Run the agent with a socket:
 .B dcagent serve \-\-listen\-socket /run/dcagent/dcagent.sock
 .TP
 Send an alert from a script:
-.B echo "alert disk\-usage\-root disk 95% full" | nc \-U /run/dcagent/dcagent.sock
+.B echo "alert disk\-usage\-root disk 95% full" | dcagent-send

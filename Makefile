@@ -1,4 +1,4 @@
-.PHONY: setup-dev run test test-scripts test-online test-all lint format dist deb deb-check workflow-lint install uninstall man docs tags clean help
+.PHONY: setup-dev run test test-scripts test-online test-all lint format dist deb deb-check workflow-lint install uninstall purge man docs tags clean help
 
 ARCH := $(shell uname -m)
 DIST_PYZ := dist/dcagent-$(ARCH).pyz
@@ -28,7 +28,8 @@ help:
 	@echo "  deb-check        - Build and validate the deb (lintian + clean-container install)"
 	@echo "  workflow-lint    - Lint GitHub Actions workflows (actionlint + zizmor)"
 	@echo "  install          - Install as a system service (builds dist if needed)"
-	@echo "  uninstall        - Remove a previously installed dcagent service"
+	@echo "  uninstall        - Remove a previously installed dcagent service (keeps account data)"
+	@echo "  purge            - Uninstall and delete /var/lib/dcagent account data"
 	@echo "  man              - Regenerate man/dcagent.1 from the CLI parser"
 	@echo "  docs             - Regenerate docs/deltachat-rpc-api.md from installed binary"
 	@echo "  tags             - Generate ctags for src/ (ctags)"
@@ -116,10 +117,16 @@ install: $(DIST_PYZ)
 	@echo "Install as systemd service. Needs sudo. Will ask to confirm."
 	sudo examples/systemd/setup.sh --pyz $(DIST_PYZ)
 
-# Remove a previously installed dcagent service
+# Remove a previously installed dcagent service (keeps the account database)
 uninstall:
 	@echo "Uninstall systemd service. Needs sudo. Will ask to confirm."
+	@echo "Account data in /var/lib/dcagent is kept; use 'make purge' to delete it."
 	sudo examples/systemd/setup.sh --uninstall
+
+# Uninstall and delete the Delta Chat account database
+purge:
+	@echo "Uninstall systemd service and delete /var/lib/dcagent. Needs sudo. Will ask to confirm."
+	sudo examples/systemd/setup.sh --uninstall --purge-home
 
 # Regenerate the man page from the CLI parser
 man:

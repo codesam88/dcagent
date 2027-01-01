@@ -5,7 +5,7 @@
 # This is a ROOT action (it refreshes the apt cache). It is installed under
 # /etc/dcagent/root-actions/ and is NOT scheduled by dcagent; wire it into a
 # root cron job, e.g. /etc/cron.d/:
-#   0 * * * * root /etc/dcagent/root-actions/security-updates-alert | nc -UN /run/dcagent/dcagent.sock
+#   0 * * * * root /etc/dcagent/root-actions/security-updates-alert | dcagent-send
 #
 # Sends an alert listing all security packages and a status summary.
 #   alert security-updates N security update(s) available: pkg1, pkg2, ...

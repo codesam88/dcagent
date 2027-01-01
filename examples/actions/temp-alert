@@ -3,8 +3,8 @@
 temp-alert — report sensor temperatures exceeding a threshold to dcagent.
 Requires lm-sensors ('sensors' command).
 
-Send the output to the dcagent socket via netcat:
-  temp-alert | nc -U $DCAGENT_LISTEN_SOCKET
+Send the output to the dcagent socket:
+  temp-alert | dcagent-send
 
 Configuration (environment variables or $DCAGENT_CONFIG_PATH/conf.d/temp-alert.conf, as KEY=VALUE):
 
@@ -17,7 +17,7 @@ Configuration (environment variables or $DCAGENT_CONFIG_PATH/conf.d/temp-alert.c
 
 Usage:
   Run from cron or a systemd timer, e.g. every 5 minutes:
-    */5 * * * * root /usr/local/lib/dcagent/examples/actions/temp-alert | nc -U $DCAGENT_LISTEN_SOCKET
+    */5 * * * * root /usr/local/lib/dcagent/examples/actions/temp-alert | dcagent-send
 """
 
 import json

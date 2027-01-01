@@ -3,7 +3,7 @@ Version: @VERSION@
 Architecture: @ARCH@
 Standards-Version: 4.6.2
 Maintainer: codesam <tedsamhain@gmail.com>
-Depends: python3 (>= 3.12), cron, netcat-openbsd
+Depends: python3 (>= 3.12), cron
 Recommends: systemd
 Section: net
 Priority: optional
@@ -13,9 +13,10 @@ Description: Delta Chat monitoring bot
  out-of-band heartbeat and alerting for small or privately managed networks
  over Delta Chat.
  .
- The package installs the dcagent bot, the dcagent-run-actions helper, a
- systemd service and a default configuration. Configure an account with
- "dcagent init" and then start the service with "systemctl start dcagent".
+ The package installs the dcagent bot, the dcagent-run-actions helper, the
+ dcagent-send stdlib Unix-socket client, a systemd service and a default
+ configuration. Configure an account with "dcagent init" and then start the
+ service with "systemctl start dcagent".
  .
  It also installs the optional loopback HTTP bridge
  (dcagent-http-bridge).

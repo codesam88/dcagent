@@ -57,8 +57,9 @@ and `man dcagent` (installed by the Debian/Ubuntu package; regenerate locally wi
 The Unix domain socket is a request/response interface for external processes (e.g. monitoring scripts) running on the same host.
 Commands are newline-delimited; each line starts with a command word followed by space-separated arguments.
 Each command returns a single `ok: ...` or `error: ...` response line; send `quit` to close the connection.
-The connection stays open for multiple commands, so pipe through `nc -UN` (OpenBSD netcat) to close it
-after EOF, or append `quit` for other netcat implementations.
+The connection stays open for multiple commands; `dcagent-send` closes it
+automatically (raw `nc -UN` is only needed for direct socket diagnostics and
+requires a separately installed netcat).
 
 | Command | Syntax | Description |
 |---|---|---|
@@ -84,8 +85,9 @@ the bot:
 ```
 
 It resolves the socket from `$DCAGENT_LISTEN_SOCKET`, then
-`/etc/dcagent/dcagent.conf`, then `/run/dcagent/dcagent.sock`, and requires
-netcat with Unix socket support (`nc -U`).
+`/etc/dcagent/dcagent.conf`, then `/run/dcagent/dcagent.sock`. It is a Python
+stdlib client and needs no netcat; raw `nc -U` diagnostics require a
+separately installed netcat.
 
 ## Requirements
 
@@ -212,21 +214,21 @@ Start the agent with `--listen-socket` (or set `DCAGENT_LISTEN_SOCKET`):
 uv run dcagent serve --listen-socket /tmp/dcagent.sock
 ```
 
-Then send commands to the socket with `nc -UN`:
+Then send commands to the socket with `dcagent-send` (raw `nc -UN` also works):
 
 ```bash
 # Send an alert
-echo "alert disk-usage-root disk 95% full" | nc -UN /tmp/dcagent.sock
+echo "alert disk-usage-root disk 95% full" | dcagent-send
 
 # Clear an alert (sends recovery message on first clear)
-echo "alert disk-usage-root" | nc -UN /tmp/dcagent.sock
+echo "alert disk-usage-root" | dcagent-send
 
 # Update status
-echo "status disk 95%" | nc -UN /tmp/dcagent.sock
+echo "status disk 95%" | dcagent-send
 
 # Send a message to admin chats (testmode only)
 uv run dcagent serve --listen-socket /tmp/dcagent.sock --testmode
-# Then: echo "dcmsg Test message to admin" | nc -UN /tmp/dcagent.sock
+# Then: echo "dcmsg Test message to admin" | dcagent-send
 ```
 
 Each command returns a single `ok: ...` or `error: ...` line. The agent creates
@@ -282,7 +284,7 @@ individual sensor names as part of the category, thus supporting
 multiple/parallel alarm types.
 
 ```bash
-examples/actions/disk-space-alert | nc -UN /run/dcagent/dcagent.sock
+examples/actions/disk-space-alert | dcagent-send
 ```
 
 ## HTTP bridge
@@ -330,12 +332,20 @@ sudo examples/systemd/setup.sh --launch
 ### Uninstall
 
 ```bash
-sudo examples/systemd/setup.sh --uninstall
+sudo examples/systemd/setup.sh --uninstall   # or: make uninstall
 ```
 
 This stops and disables the service, removes the binary and systemd unit, and
-deletes the `dcagent` user. The configuration directory `/etc/dcagent/` is
-preserved (it may contain your alert and status scripts).
+deletes the `dcagent` user. It preserves both `/etc/dcagent/` (which may
+contain your alert and status scripts) and `/var/lib/dcagent/` (the Delta Chat
+account database); the script prints the exact command to remove the account
+data manually when you no longer need it.
+
+To delete the account database during uninstallation as well:
+
+```bash
+sudo examples/systemd/setup.sh --uninstall --purge-home   # or: make purge
+```
 
 ### Debian/Ubuntu package
 
@@ -429,7 +439,7 @@ Ready-made example scripts are in `examples/actions/`.
 They output alerts and status updates that can be sent to the socket:
 
 ```bash
-examples/actions/disk-space-alert | nc -UN /run/dcagent/dcagent.sock
+examples/actions/disk-space-alert | dcagent-send
 ```
 
 ### Usage
@@ -440,8 +450,8 @@ for external commands.
 Send alerts or status updates via the socket:
 
 ```bash
-echo "alert Disk /data is 95% full" | nc -UN /run/dcagent/dcagent.sock
-echo "status 01_reboot [needs-reboot]" | nc -UN /run/dcagent/dcagent.sock
+echo "alert Disk /data is 95% full" | dcagent-send
+echo "status 01_reboot [needs-reboot]" | dcagent-send
 ```
 
 To grant another user access, add it to the `dcagent` group (the socket is
@@ -451,7 +461,7 @@ To grant another user access, add it to the `dcagent` group (the socket is
 sudo usermod -aG dcagent <user>
 ```
 
-That user can then run `dcagent-send` or `nc -UN`. The bot also verifies the
+That user can then run `dcagent-send`. The bot also verifies the
 peer via `SO_PEERCRED` (owner, root, or `dcagent` group member, primary or
 supplementary). Keep the group restricted to trusted monitoring users.
 

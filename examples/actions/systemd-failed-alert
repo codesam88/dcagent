@@ -2,7 +2,7 @@
 # Report failed systemd services to dcagent.
 #
 # Usage:
-#   systemd-failed-alert | nc -U $DCAGENT_LISTEN_SOCKET
+#   systemd-failed-alert | dcagent-send
 #
 # Configuration (environment variables or $DCAGENT_CONFIG_PATH/conf.d/systemd-failed-alert.conf):
 #
