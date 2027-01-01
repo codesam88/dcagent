@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from deltachat2 import ChatType, JsonRpcError
 
 from dcagent.agent import (
     AlertState,
@@ -20,6 +21,7 @@ from dcagent.agent import (
     _parse_alert_args,
     _peer_allowed,
     _peer_credentials,
+    _reply,
     _socket_dispatch,
     parse_duration,
 )
@@ -30,6 +32,7 @@ from dcagent.bot import (
     _add_alert_chat,
     _build_parser,
     _ensure_configured,
+    _ensure_group_chat,
     _get_account,
     _get_admin_chats,
     _get_alert_chats,
@@ -648,7 +651,7 @@ def test_on_version_sends_version_string(monkeypatch):
     """Chat /version command should send version string."""
     from dcagent.agent import _on_version
 
-    monkeypatch.setattr("dcagent.bot._get_admin_chats", lambda rpc, accid: [42])
+    monkeypatch.setattr("dcagent.bot._is_authorized_admin", lambda rpc, accid, chat_id, from_id: True)
     bot = MagicMock()
     event = MagicMock()
     event.msg.chat_id = 42
@@ -667,7 +670,7 @@ def test_on_help_includes_version_command(monkeypatch):
     """Chat /help command should list /version command."""
     from dcagent.agent import _on_help
 
-    monkeypatch.setattr("dcagent.bot._get_admin_chats", lambda rpc, accid: [42])
+    monkeypatch.setattr("dcagent.bot._is_authorized_admin", lambda rpc, accid, chat_id, from_id: True)
     bot = MagicMock()
     bot.rpc.get_config.return_value = "TestBot"
     event = MagicMock()
@@ -686,7 +689,7 @@ def test_on_ping_responds_with_pong(monkeypatch):
     """Chat /ping command should respond with pong."""
     from dcagent.agent import _on_ping
 
-    monkeypatch.setattr("dcagent.bot._get_admin_chats", lambda rpc, accid: [42])
+    monkeypatch.setattr("dcagent.bot._is_authorized_admin", lambda rpc, accid, chat_id, from_id: True)
     bot = MagicMock()
     event = MagicMock()
     event.msg.chat_id = 42
@@ -709,11 +712,11 @@ def test_on_ping_responds_with_pong(monkeypatch):
         ("_on_version", "/version"),
     ],
 )
-def test_non_admin_commands_rejected(monkeypatch, handler_name, cmd):
-    """Non-admin chats must be rejected for /help, /ping and /version."""
+def test_non_admin_sender_rejected(monkeypatch, handler_name, cmd):
+    """Non-admin senders must be rejected for /help, /ping and /version."""
     import dcagent.agent as agent
 
-    monkeypatch.setattr("dcagent.bot._get_admin_chats", lambda rpc, accid: [42])
+    monkeypatch.setattr("dcagent.bot._is_authorized_admin", lambda rpc, accid, chat_id, from_id: False)
     bot = MagicMock()
     event = MagicMock()
     event.msg.chat_id = 99  # not in admin chats
@@ -982,6 +985,9 @@ def _make_heartbeat_handler(state, sender_addr="real@example.com"):
     handler = state.make_handler()
     bot = MagicMock()
     bot.rpc.get_config.return_value = "7"
+    bot.rpc.get_full_chat_by_id.return_value = SimpleNamespace(
+        chat_type=ChatType.GROUP, self_in_group=True, can_send=True, contact_ids=[101]
+    )
     event = MagicMock()
     event.msg.chat_id = 7
     event.msg.from_id = 101
@@ -1289,3 +1295,320 @@ def test_qr_inverted_env(monkeypatch, caplog):
     with caplog.at_level("WARNING"):
         assert _qr_inverted() is False
     assert "DCAGENT_QR_BACKGROUND" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# Writable chat checks
+# ---------------------------------------------------------------------------
+
+
+def test_ensure_group_chat_true():
+    rpc = MagicMock()
+    rpc.get_full_chat_by_id.return_value = SimpleNamespace(
+        chat_type=ChatType.GROUP, self_in_group=True, can_send=True, contact_ids=[1]
+    )
+    assert _ensure_group_chat(rpc, 42, 7) is None
+
+
+def test_ensure_group_chat_false():
+    rpc = MagicMock()
+    rpc.get_full_chat_by_id.return_value = SimpleNamespace(
+        chat_type=ChatType.SINGLE, self_in_group=True, can_send=True, contact_ids=[1]
+    )
+    with pytest.raises(AgentError, match="not a writable group"):
+        _ensure_group_chat(rpc, 42, 7)
+
+
+def test_ensure_group_chat_rpc_error():
+    rpc = MagicMock()
+    rpc.get_full_chat_by_id.side_effect = JsonRpcError({"code": -1, "message": "boom"})
+    with pytest.raises(AgentError, match="not a writable group"):
+        _ensure_group_chat(rpc, 42, 7)
+
+
+@pytest.mark.parametrize(
+    "func,config_key",
+    [
+        (do_admin, "ui.admin_chats"),
+        (do_alert, "ui.alert_chats"),
+        (do_heartbeat, "ui.heartbeat_chats"),
+    ],
+)
+def test_do_join_rejects_nonwritable_group(func, config_key, monkeypatch):
+    from argparse import Namespace
+
+    _CHAT_LIST_CACHE.clear()
+    rpc = MagicMock()
+    rpc.get_all_account_ids.return_value = [42]
+    rpc.is_configured.return_value = True
+    rpc.get_full_chat_by_id.return_value = SimpleNamespace(
+        chat_type=ChatType.IN_BROADCAST, self_in_group=False, can_send=False, contact_ids=[]
+    )
+
+    def _fake_securejoin(rpc, accid, invite):
+        from dcagent.bot import _ensure_group_chat
+
+        _ensure_group_chat(rpc, accid, 12)
+        return 12
+
+    monkeypatch.setattr("dcagent.bot._securejoin", _fake_securejoin)
+
+    with pytest.raises(AgentError):
+        func(rpc, Namespace(invite="https://i.delta.chat/#ABC"))
+    rpc.set_config.assert_not_called()
+
+
+def test_reply_graceful():
+    bot = MagicMock()
+    bot.rpc.send_msg.side_effect = RuntimeError("boom")
+    # must not raise
+    _reply(bot, 1, 2, "hi")
+    bot.rpc.send_msg.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# Admin roster
+# ---------------------------------------------------------------------------
+
+
+def test_refresh_admin_roster_enrollment(monkeypatch):
+    from dcagent import bot
+
+    monkeypatch.setattr(bot, "_get_admin_chats", lambda rpc, accid: [7])
+    full = SimpleNamespace(chat_type=ChatType.GROUP, self_in_group=True, can_send=True, contact_ids=[10, 11])
+    rpc = MagicMock()
+    rpc.get_full_chat_by_id.return_value = full
+    rpc.get_config.return_value = ""
+    bot._ADMIN_ROSTER_CACHE.pop(42, None)
+    addrs = bot._refresh_admin_roster(rpc, 42, force=True)
+    assert addrs == {10, 11}
+    rpc.set_config.assert_called_with(42, "ui.admin_contacts", "10,11")
+
+
+def test_refresh_admin_roster_removal(monkeypatch):
+    from dcagent import bot
+
+    monkeypatch.setattr(bot, "_get_admin_chats", lambda rpc, accid: [7])
+    full = SimpleNamespace(chat_type=ChatType.GROUP, self_in_group=True, can_send=True, contact_ids=[10])
+    rpc = MagicMock()
+    rpc.get_full_chat_by_id.return_value = full
+    rpc.get_config.return_value = "10,11"
+    bot._ADMIN_ROSTER_CACHE.pop(42, None)
+    contacts = bot._refresh_admin_roster(rpc, 42, force=True)
+    assert contacts == {10}
+    assert 11 not in contacts
+
+
+def test_refresh_admin_roster_migration(monkeypatch):
+    from dcagent import bot
+
+    monkeypatch.setattr(bot, "_get_admin_chats", lambda rpc, accid: [7])
+    full = SimpleNamespace(chat_type=ChatType.GROUP, self_in_group=True, can_send=True, contact_ids=[10])
+    rpc = MagicMock()
+    rpc.get_full_chat_by_id.return_value = full
+
+    def get_config(accid, key):
+        if key == "ui.admin_chats":
+            return "7"
+        return ""
+
+    rpc.get_config.side_effect = get_config
+    bot._ADMIN_ROSTER_CACHE.pop(42, None)
+    contacts = bot._refresh_admin_roster(rpc, 42, force=True)
+    assert contacts == {10}
+
+
+def test_is_admin_sender_special_and_member(monkeypatch):
+    from dcagent import bot
+
+    monkeypatch.setattr(bot, "_get_admin_roster", lambda rpc, accid: {10})
+    rpc = MagicMock()
+    assert bot._is_admin_sender(rpc, 42, 10) is True
+    assert bot._is_admin_sender(rpc, 42, 9) is False
+    assert bot._is_admin_sender(rpc, 42, 5) is False
+    assert bot._is_admin_sender(rpc, 42, "x") is False
+    assert bot._is_admin_sender(rpc, 42, 11) is False
+
+
+def test_is_admin_sender_rpc_failure_fallback(monkeypatch):
+    from dcagent import bot
+
+    monkeypatch.setattr(bot, "_get_admin_roster", lambda rpc, accid: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(bot, "_stored_admin_contacts", lambda rpc, accid: {10})
+    rpc = MagicMock()
+    assert bot._is_admin_sender(rpc, 42, 10) is True
+
+
+def test_command_handler_admin_sender(monkeypatch):
+    from dcagent.agent import _on_ping
+
+    monkeypatch.setattr("dcagent.bot._is_authorized_admin", lambda rpc, accid, chat_id, from_id: False)
+    bot = MagicMock()
+    event = MagicMock()
+    event.msg.chat_id = 5
+    event.msg.from_id = 10
+    _on_ping(bot, accid=1, event=event)
+    bot.rpc.send_msg.assert_called_once()
+    assert "Only admins" in bot.rpc.send_msg.call_args[0][2].text
+
+    monkeypatch.setattr("dcagent.bot._is_authorized_admin", lambda rpc, accid, chat_id, from_id: True)
+    bot2 = MagicMock()
+    event2 = MagicMock()
+    event2.msg.chat_id = 5
+    event2.msg.from_id = 10
+    _on_ping(bot2, accid=1, event=event2)
+    bot2.rpc.send_msg.assert_called_once()
+
+
+def test_heartbeat_ignores_non_member():
+    from dcagent.heartbeat import HeartbeatState
+
+    state = HeartbeatState()
+    handler, bot, event = _make_heartbeat_handler(state)
+    # make from_id not in group members
+    bot.rpc.get_full_chat_by_id.return_value = SimpleNamespace(
+        chat_type=ChatType.GROUP, self_in_group=True, can_send=True, contact_ids=[999]
+    )
+    bot.rpc.get_contact.return_value = SimpleNamespace(address="real@example.com")
+    handler(bot, 1, event)
+    bot.rpc.get_contact.assert_not_called()
+    assert state.last_seen == {}
+
+
+@pytest.fixture(autouse=True)
+def _clear_admin_roster_cache():
+    from dcagent import bot
+
+    bot._ADMIN_ROSTER_CACHE.clear()
+    yield
+    bot._ADMIN_ROSTER_CACHE.clear()
+
+
+def test_is_admin_sender_contact_id_collision(monkeypatch):
+    from dcagent import bot
+
+    monkeypatch.setattr(bot, "_get_admin_roster", lambda rpc, accid: {10})
+    rpc = MagicMock()
+    assert bot._is_admin_sender(rpc, 42, 10) is True
+    assert bot._is_admin_sender(rpc, 42, 11) is False
+
+
+def test_refresh_admin_roster_error_aborts(monkeypatch):
+    from dcagent import bot
+
+    monkeypatch.setattr(bot, "_get_admin_chats", lambda rpc, accid: [7])
+    # first chat read error
+    rpc = MagicMock()
+    rpc.get_full_chat_by_id.side_effect = JsonRpcError({"code": -1, "message": "boom"})
+    rpc.get_config.return_value = "10"
+    bot._ADMIN_ROSTER_CACHE.pop(42, None)
+    bot._ADMIN_ROSTER_CACHE[42] = (time.monotonic(), frozenset({10}))
+    result = bot._refresh_admin_roster(rpc, 42, force=True)
+    # last known roster returned
+    assert result == {10}
+    # persisted not overwritten (set_config not called)
+    rpc.set_config.assert_not_called()
+
+
+def test_refresh_admin_roster_invalid_drops_members(monkeypatch):
+    from dcagent import bot
+
+    monkeypatch.setattr(bot, "_get_admin_chats", lambda rpc, accid: [7])
+    rpc = MagicMock()
+    rpc.get_full_chat_by_id.return_value = SimpleNamespace(
+        chat_type=ChatType.SINGLE, self_in_group=True, can_send=True, contact_ids=[10]
+    )
+    rpc.get_config.return_value = "10"
+    bot._ADMIN_ROSTER_CACHE.pop(42, None)
+    result = bot._refresh_admin_roster(rpc, 42, force=True)
+    assert result == set()
+    rpc.set_config.assert_called()
+
+
+def test_authorized_admin_origin_chat(monkeypatch):
+    from dcagent import bot
+
+    monkeypatch.setattr(bot, "_get_admin_chats", lambda rpc, accid: [5])
+    monkeypatch.setattr(bot, "_is_admin_sender", lambda rpc, accid, from_id: True)
+    monkeypatch.setattr(bot, "_get_admin_chats", lambda rpc, accid: [5])
+    rpc = MagicMock()
+    assert bot._is_authorized_admin(rpc, 42, 5, 10) is True
+    assert bot._is_authorized_admin(rpc, 42, 99, 10) is False
+    monkeypatch.setattr(bot, "_is_admin_sender", lambda rpc, accid, from_id: False)
+    assert bot._is_authorized_admin(rpc, 42, 5, 10) is False
+
+
+def test_on_chats_origin_and_roster(monkeypatch):
+    from dcagent.agent import _on_chats
+
+    monkeypatch.setattr("dcagent.bot._is_authorized_admin", lambda rpc, accid, chat_id, from_id: True)
+    monkeypatch.setattr("dcagent.bot._refresh_admin_roster", lambda rpc, accid, force=False: {10})
+    monkeypatch.setattr("dcagent.bot._get_admin_roster", lambda rpc, accid: {10})
+    monkeypatch.setattr("dcagent.bot._get_admin_chats", lambda rpc, accid: [7])
+    monkeypatch.setattr("dcagent.bot._get_alert_chats", lambda rpc, accid: [])
+    monkeypatch.setattr("dcagent.bot._get_heartbeat_chats", lambda rpc, accid: [])
+    monkeypatch.setattr("dcagent.bot._group_member_state", lambda rpc, accid, cid: ("writable", [10]))
+    bot = MagicMock()
+    bot.rpc.get_full_chat_by_id.return_value = SimpleNamespace(name="Admin Group")
+    bot.rpc.get_contact.return_value = SimpleNamespace(address="a@example.com", display_name="Alice", name="Alice")
+    event = MagicMock()
+    event.msg.chat_id = 5
+    event.msg.from_id = 10
+    _on_chats(bot, accid=1, event=event)
+    text = bot.rpc.send_msg.call_args[0][2].text
+    assert "Admin Group" in text
+    assert "chat_id=7" in text
+    assert "Alice <a@example.com>" in text
+
+
+def test_on_leave_removes_and_refreshes(monkeypatch):
+    from dcagent.agent import _on_leave
+
+    monkeypatch.setattr("dcagent.bot._is_authorized_admin", lambda rpc, accid, chat_id, from_id: True)
+    bot = MagicMock()
+    monkeypatch.setattr("dcagent.bot._get_admin_chats", lambda rpc, accid: [7])
+    monkeypatch.setattr("dcagent.bot._get_alert_chats", lambda rpc, accid: [7])
+    monkeypatch.setattr("dcagent.bot._get_heartbeat_chats", lambda rpc, accid: [7])
+    monkeypatch.setattr("dcagent.bot._invalidate_chat_cache", lambda accid, key=None: None)
+    monkeypatch.setattr("dcagent.bot._invalidate_admin_roster", lambda accid: None)
+    monkeypatch.setattr("dcagent.bot._refresh_admin_roster", lambda rpc, accid, force=False: set())
+    event = MagicMock()
+    event.msg.chat_id = 5
+    event.msg.from_id = 10
+    event.msg.text = "/leave 7"
+    _on_leave(bot, accid=1, event=event)
+    calls = [c.args for c in bot.rpc.set_config.call_args_list]
+    assert any("ui.heartbeat_chats" in str(c) for c in calls)
+
+
+def test_roster_ttl_expiry(monkeypatch):
+    from dcagent import bot
+
+    bot._ADMIN_ROSTER_CACHE.clear()
+    monkeypatch.setattr(bot, "_get_admin_chats", lambda rpc, accid: [7])
+    rpc = MagicMock()
+    rpc.get_full_chat_by_id.return_value = SimpleNamespace(
+        chat_type=ChatType.GROUP, self_in_group=True, can_send=True, contact_ids=[10]
+    )
+    rpc.get_config.return_value = ""
+
+    bot._refresh_admin_roster(rpc, 42, force=True)
+    assert rpc.get_full_chat_by_id.call_count == 1
+
+    # within TTL, non-force uses cache
+    bot._refresh_admin_roster(rpc, 42, force=False)
+    assert rpc.get_full_chat_by_id.call_count == 1
+
+    # invalidate then refresh -> second call
+    bot._invalidate_admin_roster(42)
+    bot._refresh_admin_roster(rpc, 42, force=False)
+    assert rpc.get_full_chat_by_id.call_count == 2
+
+
+def test_admin_roster_change_clears_cache(monkeypatch):
+    from dcagent import bot
+    from dcagent.agent import _on_admin_roster_change
+
+    bot._ADMIN_ROSTER_CACHE[42] = (time.monotonic(), frozenset({10}))
+    _on_admin_roster_change(MagicMock(), 42, MagicMock())
+    assert 42 not in bot._ADMIN_ROSTER_CACHE

@@ -19,7 +19,7 @@ import time
 from collections import deque
 from datetime import datetime
 
-from deltachat2 import Bot, MsgData, Rpc, events
+from deltachat2 import Bot, EventType, MsgData, Rpc, events
 
 import dcagent.bot as _bot
 import dcagent.heartbeat as _heartbeat
@@ -531,10 +531,18 @@ def _on_new_message(bot: Bot, accid: int, event) -> None:
     log.debug("Received message in chat %s %s: %r", msg.chat_id, tag, msg.text[:80])
 
 
+def _reply(bot: Bot, accid: int, chat_id: int, text: str) -> None:
+    """Send a chat reply, logging instead of raising if the chat is unsendable."""
+    try:
+        bot.rpc.send_msg(accid, chat_id, MsgData(text=text))
+    except Exception as exc:
+        log.warning("Could not send reply to chat %d: %s", chat_id, exc)
+
+
 def _on_help(bot: Bot, accid: int, event) -> None:
     msg = event.msg
-    if msg.chat_id not in _bot._get_admin_chats(bot.rpc, accid):
-        bot.rpc.send_msg(accid, msg.chat_id, MsgData(text="❌ Only admins can use /help"))
+    if not _bot._is_authorized_admin(bot.rpc, accid, msg.chat_id, msg.from_id):
+        _reply(bot, accid, msg.chat_id, "❌ Only admins can use /help")
         return
     bot_name = bot.rpc.get_config(accid, "displayname") or APP_NAME
     help_text = (
@@ -549,32 +557,32 @@ def _on_help(bot: Bot, accid: int, event) -> None:
         "  /chats      – list managed chats\n"
         "  /leave      – leave a chat"
     )
-    bot.rpc.send_msg(accid, msg.chat_id, MsgData(text=help_text))
+    _reply(bot, accid, msg.chat_id, help_text)
 
 
 def _on_ping(bot: Bot, accid: int, event) -> None:
     msg = event.msg
-    if msg.chat_id not in _bot._get_admin_chats(bot.rpc, accid):
-        bot.rpc.send_msg(accid, msg.chat_id, MsgData(text="❌ Only admins can use /ping"))
+    if not _bot._is_authorized_admin(bot.rpc, accid, msg.chat_id, msg.from_id):
+        _reply(bot, accid, msg.chat_id, "❌ Only admins can use /ping")
         return
-    bot.rpc.send_msg(accid, msg.chat_id, MsgData(text="Pong! 🏓"))
+    _reply(bot, accid, msg.chat_id, "Pong! 🏓")
 
 
 def _on_version(bot: Bot, accid: int, event) -> None:
     """Handle /version command: show dcagent version."""
     msg = event.msg
-    if msg.chat_id not in _bot._get_admin_chats(bot.rpc, accid):
-        bot.rpc.send_msg(accid, msg.chat_id, MsgData(text="❌ Only admins can use /version"))
+    if not _bot._is_authorized_admin(bot.rpc, accid, msg.chat_id, msg.from_id):
+        _reply(bot, accid, msg.chat_id, "❌ Only admins can use /version")
         return
     version = _bot._get_version()
-    bot.rpc.send_msg(accid, msg.chat_id, MsgData(text=f"dcagent {version}"))
+    _reply(bot, accid, msg.chat_id, f"dcagent {version}")
 
 
 def _on_alert(bot: Bot, accid: int, event) -> None:
     msg = event.msg
-    # Check if sender is in admin chat
-    if msg.chat_id not in _bot._get_admin_chats(bot.rpc, accid):
-        bot.rpc.send_msg(accid, msg.chat_id, MsgData(text="❌ Only admins can use /alert"))
+    # Check sender roster and configured admin-chat origin
+    if not _bot._is_authorized_admin(bot.rpc, accid, msg.chat_id, msg.from_id):
+        _reply(bot, accid, msg.chat_id, "❌ Only admins can use /alert")
         return
 
     # Extract invite from message text if provided
@@ -587,22 +595,22 @@ def _on_alert(bot: Bot, accid: int, event) -> None:
             # Generate and send alert chat invite
             chatid = _bot._get_or_create_alert_chat(bot.rpc, accid)
             qr_code = bot.rpc.get_chat_securejoin_qr_code(accid, chatid)
-            bot.rpc.send_msg(accid, msg.chat_id, MsgData(text=f"Alert chat invite:\n{qr_code}"))
+            _reply(bot, accid, msg.chat_id, f"Alert chat invite:\n{qr_code}")
         else:
             # Join alert chat from invite
             chat_id = _bot._securejoin(bot.rpc, accid, invite)
             _bot._add_alert_chat(bot.rpc, accid, chat_id)
-            bot.rpc.send_msg(accid, msg.chat_id, MsgData(text=f"✓ Joined alert chat (chat_id={chat_id})"))
+            _reply(bot, accid, msg.chat_id, f"✓ Joined alert chat (chat_id={chat_id})")
     except Exception as e:
         log.exception("Error handling /alert command")
-        bot.rpc.send_msg(accid, msg.chat_id, MsgData(text=f"❌ Error: {e}"))
+        _reply(bot, accid, msg.chat_id, f"❌ Error: {e}")
 
 
 def _on_admin(bot: Bot, accid: int, event) -> None:
     msg = event.msg
-    # Check if sender is in admin chat
-    if msg.chat_id not in _bot._get_admin_chats(bot.rpc, accid):
-        bot.rpc.send_msg(accid, msg.chat_id, MsgData(text="❌ Only admins can use /admin"))
+    # Check sender roster and configured admin-chat origin
+    if not _bot._is_authorized_admin(bot.rpc, accid, msg.chat_id, msg.from_id):
+        _reply(bot, accid, msg.chat_id, "❌ Only admins can use /admin")
         return
 
     # Extract invite from message text if provided
@@ -615,23 +623,34 @@ def _on_admin(bot: Bot, accid: int, event) -> None:
             # Generate and send admin chat invite
             chatid = _bot._get_or_create_admin_chat(bot.rpc, accid)
             qr_code = bot.rpc.get_chat_securejoin_qr_code(accid, chatid)
-            bot.rpc.send_msg(accid, msg.chat_id, MsgData(text=f"Admin chat invite:\n{qr_code}"))
+            _reply(bot, accid, msg.chat_id, f"Admin chat invite:\n{qr_code}")
         else:
             # Join admin chat from invite
             chat_id = _bot._securejoin(bot.rpc, accid, invite)
             _bot._add_admin_chat(bot.rpc, accid, chat_id)
-            bot.rpc.send_msg(accid, msg.chat_id, MsgData(text=f"✓ Joined admin chat (chat_id={chat_id})"))
+            _reply(bot, accid, msg.chat_id, f"✓ Joined admin chat (chat_id={chat_id})")
     except Exception as e:
         log.exception("Error handling /admin command")
-        bot.rpc.send_msg(accid, msg.chat_id, MsgData(text=f"❌ Error: {e}"))
+        _reply(bot, accid, msg.chat_id, f"❌ Error: {e}")
 
 
 def _on_chats(bot: Bot, accid: int, event) -> None:
     msg = event.msg
-    # Check if sender is in admin chat
-    if msg.chat_id not in _bot._get_admin_chats(bot.rpc, accid):
-        bot.rpc.send_msg(accid, msg.chat_id, MsgData(text="❌ Only admins can use /chats"))
+    if not _bot._is_authorized_admin(bot.rpc, accid, msg.chat_id, msg.from_id):
+        _reply(bot, accid, msg.chat_id, "❌ Only admins can use /chats")
         return
+
+    _bot._refresh_admin_roster(bot.rpc, accid, force=True)
+
+    def chat_label(chat_id: int) -> str:
+        try:
+            full = bot.rpc.get_full_chat_by_id(accid, chat_id)
+            name = getattr(full, "name", None)
+            if name:
+                return f"{name} (chat_id={chat_id})"
+        except Exception:
+            pass
+        return f"chat_id={chat_id}"
 
     admin_chats = _bot._get_admin_chats(bot.rpc, accid)
     alert_chats = _bot._get_alert_chats(bot.rpc, accid)
@@ -641,25 +660,46 @@ def _on_chats(bot: Bot, accid: int, event) -> None:
     if admin_chats:
         lines.append("Admin:")
         for cid in admin_chats:
-            lines.append(f"  {cid}")
+            lines.append(f"  {chat_label(cid)}")
     if alert_chats:
         lines.append("Alert:")
         for cid in alert_chats:
-            lines.append(f"  {cid}")
+            lines.append(f"  {chat_label(cid)}")
     if heartbeat_chats:
         lines.append("Heartbeat:")
         for cid in heartbeat_chats:
-            lines.append(f"  {cid}")
+            lines.append(f"  {chat_label(cid)}")
     if not admin_chats and not alert_chats and not heartbeat_chats:
         lines.append("(none)")
 
-    bot.rpc.send_msg(accid, msg.chat_id, MsgData(text="\n".join(lines)))
+    roster = _bot._get_admin_roster(bot.rpc, accid)
+    # Resolve roster contact IDs to display names.
+    lines.append("Admins:")
+    if roster:
+        for cid in sorted(roster):
+            try:
+                contact = bot.rpc.get_contact(accid, cid)
+                display = getattr(contact, "display_name", None) or getattr(contact, "name", None) or str(cid)
+                display = " ".join(str(display).split())[:64]
+                addr = _bot._normalize_addr(getattr(contact, "address", "") or "")
+                handle = f" <{addr}>" if addr else ""
+                lines.append(f"  {display}{handle}")
+            except Exception:
+                lines.append(f"  {cid}")
+    else:
+        lines.append("  (none)")
+
+    _reply(bot, accid, msg.chat_id, "\n".join(lines))
+
+
+def _on_admin_roster_change(bot: Bot, accid: int, event) -> None:
+    _bot._invalidate_admin_roster(accid)
 
 
 def _on_heartbeat(bot: Bot, accid: int, event) -> None:
     msg = event.msg
-    if msg.chat_id not in _bot._get_admin_chats(bot.rpc, accid):
-        bot.rpc.send_msg(accid, msg.chat_id, MsgData(text="❌ Only admins can use /heartbeat"))
+    if not _bot._is_authorized_admin(bot.rpc, accid, msg.chat_id, msg.from_id):
+        _reply(bot, accid, msg.chat_id, "❌ Only admins can use /heartbeat")
         return
 
     # Format: "/heartbeat [<invite>]"
@@ -671,35 +711,35 @@ def _on_heartbeat(bot: Bot, accid: int, event) -> None:
             # Generate and send heartbeat chat invite
             chatid = _bot._get_or_create_heartbeat_chat(bot.rpc, accid)
             qr_code = bot.rpc.get_chat_securejoin_qr_code(accid, chatid)
-            bot.rpc.send_msg(accid, msg.chat_id, MsgData(text=f"Heartbeat chat invite:\n{qr_code}"))
+            _reply(bot, accid, msg.chat_id, f"Heartbeat chat invite:\n{qr_code}")
         else:
             # Join heartbeat chat from invite
             chat_id = _bot._securejoin(bot.rpc, accid, invite)
             _bot._add_heartbeat_chat(bot.rpc, accid, chat_id)
-            bot.rpc.send_msg(accid, msg.chat_id, MsgData(text=f"✓ Joined heartbeat chat (chat_id={chat_id})"))
+            _reply(bot, accid, msg.chat_id, f"✓ Joined heartbeat chat (chat_id={chat_id})")
     except Exception as e:
         log.exception("Error handling /heartbeat command")
-        bot.rpc.send_msg(accid, msg.chat_id, MsgData(text=f"❌ Error: {e}"))
+        _reply(bot, accid, msg.chat_id, f"❌ Error: {e}")
 
 
 def _on_leave(bot: Bot, accid: int, event) -> None:
     msg = event.msg
-    # Check if sender is in admin chat
-    if msg.chat_id not in _bot._get_admin_chats(bot.rpc, accid):
-        bot.rpc.send_msg(accid, msg.chat_id, MsgData(text="❌ Only admins can use /leave"))
+    # Check sender roster and configured admin-chat origin
+    if not _bot._is_authorized_admin(bot.rpc, accid, msg.chat_id, msg.from_id):
+        _reply(bot, accid, msg.chat_id, "❌ Only admins can use /leave")
         return
 
     # Extract chat_id from message text
     # Format: "/leave <chatid>"
     parts = msg.text.strip().split(None, 1)
     if len(parts) < 2:
-        bot.rpc.send_msg(accid, msg.chat_id, MsgData(text="Usage: /leave <chatid>"))
+        _reply(bot, accid, msg.chat_id, "Usage: /leave <chatid>")
         return
 
     try:
         chat_id = int(parts[1])
     except ValueError:
-        bot.rpc.send_msg(accid, msg.chat_id, MsgData(text="❌ Invalid chat ID"))
+        _reply(bot, accid, msg.chat_id, "❌ Invalid chat ID")
         return
 
     try:
@@ -713,15 +753,24 @@ def _on_leave(bot: Bot, accid: int, event) -> None:
         if chat_id in alert_chats:
             alert_chats.remove(chat_id)
             bot.rpc.set_config(accid, "ui.alert_chats", ",".join(str(c) for c in alert_chats))
+        heartbeat_chats = _bot._get_heartbeat_chats(bot.rpc, accid)
+        if chat_id in heartbeat_chats:
+            heartbeat_chats.remove(chat_id)
+            bot.rpc.set_config(accid, "ui.heartbeat_chats", ",".join(str(c) for c in heartbeat_chats))
 
         _bot._invalidate_chat_cache(accid)
+        _bot._invalidate_admin_roster(accid)
+        try:
+            _bot._refresh_admin_roster(bot.rpc, accid, force=True)
+        except Exception as exc:
+            log.warning("Admin roster refresh after /leave failed: %s", exc)
 
         # Leave the chat
         bot.rpc.remove_contact_from_chat(accid, chat_id, 1)  # 1 is self contact id
-        bot.rpc.send_msg(accid, msg.chat_id, MsgData(text=f"✓ Left chat {chat_id}"))
+        _reply(bot, accid, msg.chat_id, f"✓ Left chat {chat_id}")
     except Exception as e:
         log.exception("Error handling /leave command")
-        bot.rpc.send_msg(accid, msg.chat_id, MsgData(text=f"❌ Error: {e}"))
+        _reply(bot, accid, msg.chat_id, f"❌ Error: {e}")
 
 
 # ---------------------------------------------------------------------------
@@ -758,6 +807,11 @@ def run_bot(
     our_addr = addrs[0] if addrs else ""
     _report_config(addrs, listen_socket, heartbeat_interval, testmode)
 
+    try:
+        _bot._refresh_admin_roster(rpc, accid, force=True)
+    except Exception as exc:
+        log.warning("Initial admin roster refresh failed: %s", exc)
+
     hb_state = _heartbeat.HeartbeatState(interval=heartbeat_interval)
 
     hooks = [
@@ -770,6 +824,7 @@ def run_bot(
         (_on_heartbeat, events.NewMessage(command="/heartbeat")),
         (_on_chats, events.NewMessage(command="/chats")),
         (_on_leave, events.NewMessage(command="/leave")),
+        (_on_admin_roster_change, events.RawEvent(types=[EventType.CHAT_MODIFIED, EventType.CONTACTS_CHANGED])),
         (hb_state.make_handler(), events.NewMessage(is_bot=None)),
     ]
     bot = Bot(rpc, hooks, logger=log)
