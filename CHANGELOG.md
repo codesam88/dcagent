@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0-rc10] - 2027-01-01
+
 ### Fixed
 - Packaged sender/cron paths no longer depend on netcat; `dcagent-send` is a Python stdlib Unix-socket client (works around environments where the system netcat cannot connect).
 - Uninstalling via `setup.sh`/`make uninstall` now preserves `/var/lib/dcagent` and its Delta Chat account database unless `--purge-home` / `make purge` is used.
